@@ -76,8 +76,8 @@ func TestLoadFromEnvOverrides(t *testing.T) {
 	env := map[string]string{
 		"FUSION_CONTROL_LISTEN_ADDR":     "127.0.0.1:9090",
 		"FUSION_CONTROL_PUBLIC_BASE_URL": "https://ctl.example.com/",
-		"DATABASE_URL":                    "postgres://u:p@127.0.0.1:5432/fusion?sslmode=disable",
-		"REDIS_URL":                       "redis://127.0.0.1:6379/1",
+		"DATABASE_URL":                   "postgres://u:p@127.0.0.1:5432/fusion?sslmode=disable",
+		"REDIS_URL":                      "redis://127.0.0.1:6379/1",
 		"FUSION_CONTROL_JWT_TTL":         "2h",
 		"FUSION_CONTROL_COMPAT_PREFIXES": "/client,/legacy",
 	}

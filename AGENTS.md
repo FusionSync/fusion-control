@@ -44,7 +44,7 @@ docker run --rm -d --name hc-pg -e POSTGRES_DB=fusion_test -e POSTGRES_USER=fusi
 docker run --rm -d --name hc-redis -p 16379:6379 redis:7-alpine
 TEST_POSTGRES_DSN="postgres://fusion:fusion_test_password@127.0.0.1:15432/fusion_test?sslmode=disable" \
 TEST_REDIS_URL="redis://127.0.0.1:16379/0" \
-  go test -v -race -count=1 ./internal/control/store/... ./internal/control/lease/... ./internal/control/api/... ./internal/modules/compute/...
+  go test -p 1 -v -race -count=1 ./internal/control/store/... ./internal/control/lease/... ./internal/control/api/... ./internal/modules/compute/...
 docker rm -f hc-pg hc-redis
 
 # 3. Embedded web console

@@ -84,7 +84,7 @@ jobs:
         env:
           TEST_POSTGRES_DSN: postgres://fusion:fusion_test_password@127.0.0.1:5432/fusion_test?sslmode=disable
           TEST_REDIS_URL: redis://127.0.0.1:6379/0
-        run: go test -v -race -count=1 ./internal/control/store/... ./internal/control/lease/... ./internal/control/api/...
+        run: go test -p 1 -v -race -count=1 ./internal/control/store/... ./internal/control/lease/... ./internal/control/api/... ./internal/modules/compute/...
 
   sdks-verify:
     name: Client SDKs (Python pytest + Node.js TS build & live E2E)
