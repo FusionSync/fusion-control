@@ -67,6 +67,14 @@ type NodeSummary struct {
 	Extra       map[string]any
 }
 
+// NodePresence describes the live presence state of a node in Redis or memory.
+type NodePresence struct {
+	Presence   string
+	BootID     string
+	Endpoints  []string
+	LastSeenAt time.Time
+}
+
 // SignalEnvelope represents an inbound signaling message delivered to a WakeHook.
 type SignalEnvelope struct {
 	From         string
@@ -106,15 +114,19 @@ type RouteContext struct {
 	Driver string
 
 	// Request helpers
-	Principal  func(c *gin.Context) (Principal, bool)
-	WriteError func(c *gin.Context, status int, code, msg string)
+	Principal           func(c *gin.Context) (Principal, bool)
+	WriteError          func(c *gin.Context, status int, code, msg string)
+	WriteLocalizedError func(c *gin.Context, status int, code, msgID string, data map[string]any, fallback string)
 
 	// Policy evaluation
 	EvaluatePolicy func(ctx context.Context, req EvalRequest) (EvalDecision, error)
 
-	// Mesh lifecycle hooks & presence
+	// Mesh lifecycle hooks, presence & signaling
 	ResolveNode     func(ctx context.Context, identifier string) (NodeSummary, error)
+	GetNodePresence func(ctx context.Context, nodeID uuid.UUID) NodePresence
 	SetNodePresence func(ctx context.Context, nodeID uuid.UUID, presence, bootID string) error
+	ArchiveNode     func(ctx context.Context, actorID uuid.UUID, isAdmin bool, nodeID uuid.UUID) error
+	PublishSignal   func(ctx context.Context, nodeID uuid.UUID, env SignalEnvelope) error
 	OnNodeRegister  func(fn func(ctx context.Context, node NodeSummary, extra map[string]any))
 	OnNodeReady     func(fn func(ctx context.Context, nodeID, ownerID uuid.UUID, bootID string))
 	OnNodeArchive   func(fn func(ctx context.Context, node NodeSummary))

@@ -119,6 +119,12 @@ func WriteError(c *gin.Context, status int, code, msg string) {
 	writeErr(c, status, code, msg)
 }
 
+// WriteLocalizedError writes a localized JSON error response by resolving msgID
+// against the request's active i18n catalog (falling back to fallback when absent).
+func WriteLocalizedError(c *gin.Context, status int, code, msgID string, data map[string]any, fallback string) {
+	writeLocalizedErr(c, status, code, msgID, data, fallback)
+}
+
 // RegisterConsoleNav appends console navigation entries exposed via GET /v1/console/modules.
 func (s *Server) RegisterConsoleNav(entries ...controlv1.ConsoleModuleNav) {
 	s.extMu.Lock()

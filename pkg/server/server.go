@@ -343,7 +343,8 @@ func (s *Server) RegisterModule(ctx context.Context, mod Module) error {
 				}
 				return fromInternalPrincipal(p), true
 			},
-			WriteError: api.WriteError,
+			WriteError:          api.WriteError,
+			WriteLocalizedError: api.WriteLocalizedError,
 			EvaluatePolicy: func(ectx context.Context, req EvalRequest) (EvalDecision, error) {
 				dec, err := s.policyEngine.Evaluate(ectx, toInternalEvalRequest(req))
 				if err != nil {
@@ -358,8 +359,31 @@ func (s *Server) RegisterModule(ctx context.Context, mod Module) error {
 				}
 				return toNodeSummary(n), nil
 			},
+			GetNodePresence: func(pctx context.Context, nodeID uuid.UUID) NodePresence {
+				st := s.meshSvc.GetPresence(pctx, nodeID)
+				return NodePresence{
+					Presence:   st.Presence,
+					BootID:     st.BootID,
+					Endpoints:  append([]string(nil), st.Endpoints...),
+					LastSeenAt: st.LastSeenAt,
+				}
+			},
 			SetNodePresence: func(rctx context.Context, nodeID uuid.UUID, presence, bootID string) error {
 				return s.meshSvc.SetPresence(rctx, nodeID, presence, bootID)
+			},
+			ArchiveNode: func(actx context.Context, actorID uuid.UUID, isAdmin bool, nodeID uuid.UUID) error {
+				_, err := s.meshSvc.ArchiveNode(actx, actorID, isAdmin, nodeID)
+				return err
+			},
+			PublishSignal: func(sctx context.Context, nodeID uuid.UUID, env SignalEnvelope) error {
+				return s.sigHub.Publish(sctx, nodeID, ctlsignal.Envelope{
+					From:         env.From,
+					To:           env.To,
+					TargetBootID: env.TargetBootID,
+					Kind:         env.Kind,
+					Payload:      env.Payload,
+					CreatedAt:    env.CreatedAt,
+				})
 			},
 			OnNodeRegister: func(fn func(ctx context.Context, node NodeSummary, extra map[string]any)) {
 				s.meshSvc.OnRegister(func(rctx context.Context, ev mesh.OnRegisterEvent) {
@@ -441,6 +465,14 @@ func (s *Server) Handler() http.Handler { return s.apiSrv.Handler() }
 
 // Engine returns the underlying *gin.Engine.
 func (s *Server) Engine() *gin.Engine { return s.apiSrv.Engine() }
+
+// SetPublicWSURL updates the WebSocket signaling URL advertised in mesh register/token responses.
+// Useful when binding to an ephemeral port (e.g. in tests or behind a dynamic reverse proxy).
+func (s *Server) SetPublicWSURL(wsURL string) {
+	if s.sigHub != nil {
+		s.sigHub.SetPublicWSURL(wsURL)
+	}
+}
 
 // Run starts the HTTP server on cfg.ListenAddr and blocks until ctx is canceled,
 // then performs graceful HTTP shutdown.
