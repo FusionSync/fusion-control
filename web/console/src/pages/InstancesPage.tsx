@@ -63,6 +63,7 @@ export function InstancesPage() {
 
   const [createOpen, setCreateOpen] = useState(false);
   const [provider, setProvider] = useState<InstanceProvider>('supervisor_slot');
+  const [profile, setProfile] = useState<string>('');
   const [desiredState, setDesiredState] = useState<InstanceDesiredState>('running');
   const [startNow, setStartNow] = useState<boolean>(false);
   const [cpuMilli, setCpuMilli] = useState<number>(1000);
@@ -112,6 +113,7 @@ export function InstancesPage() {
 
   const openCreateModal = () => {
     setProvider('supervisor_slot');
+    setProfile('');
     setDesiredState('running');
     setStartNow(false);
     setCpuMilli(1000);
@@ -152,11 +154,14 @@ export function InstancesPage() {
           read_only: m.read_only,
         }));
 
+      const trimmedProfile = profile.trim();
       await api.createInstance({
         provider,
+        profile: trimmedProfile || undefined,
         desiredState,
         startNow,
         spec: {
+          profile: trimmedProfile || undefined,
           limits: {
             cpu_milli: cpuMilli,
             memory_mib: memoryMib,
@@ -282,6 +287,7 @@ export function InstancesPage() {
                 <Table.Th>{t('instances.colId')}</Table.Th>
                 {isAdmin && <Table.Th>{t('instances.colOwner')}</Table.Th>}
                 <Table.Th>{t('instances.colProvider')}</Table.Th>
+                <Table.Th>{t('instances.colProfile')}</Table.Th>
                 <Table.Th>{t('instances.colPhase')}</Table.Th>
                 <Table.Th>{t('instances.colLinkedNode')}</Table.Th>
                 <Table.Th>{t('instances.colLimits')}</Table.Th>
@@ -316,6 +322,15 @@ export function InstancesPage() {
                       <Badge size="xs" variant="outline" color="gray">
                         {inst.provider}
                       </Badge>
+                    </Table.Td>
+                    <Table.Td>
+                      {inst.spec.profile ? (
+                        <Code fz="xs">{inst.spec.profile}</Code>
+                      ) : (
+                        <Text size="xs" c="#94a3b8">
+                          -
+                        </Text>
+                      )}
                     </Table.Td>
                     <Table.Td>
                       <Badge size="xs" variant="light" color={phaseBadgeColor(inst.phase)}>
@@ -442,6 +457,13 @@ export function InstancesPage() {
                 ]}
               />
             </Group>
+
+            <TextInput
+              label={t('instances.fieldProfile')}
+              placeholder={t('instances.fieldProfilePlaceholder')}
+              value={profile}
+              onChange={(e) => setProfile(e.currentTarget.value)}
+            />
 
             <Divider label={t('instances.sectionLimits')} labelPosition="left" color="#e2e8f0" />
 

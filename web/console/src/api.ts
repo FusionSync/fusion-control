@@ -442,6 +442,7 @@ export const api = {
     ownerId?: string;
     nodeId?: string;
     provider?: InstanceProvider;
+    profile?: string;
     desiredState?: InstanceDesiredState;
     spec?: InstanceSpec;
     extra?: Record<string, unknown>;

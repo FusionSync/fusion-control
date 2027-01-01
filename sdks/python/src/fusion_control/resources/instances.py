@@ -28,6 +28,7 @@ def _create_instance_payload(
     owner_id: str | None,
     node_id: str | None,
     provider: str | None,
+    profile: str | None,
     desired_state: InstanceDesiredState | None,
     spec: InstanceSpec | dict[str, Any] | None,
     extra: dict[str, Any] | None,
@@ -40,6 +41,8 @@ def _create_instance_payload(
         payload["nodeId"] = node_id
     if provider is not None:
         payload["provider"] = provider
+    if profile is not None:
+        payload["profile"] = profile
     if desired_state is not None:
         payload["desiredState"] = desired_state
     if spec is not None:
@@ -81,6 +84,7 @@ class InstancesResource(SyncResource):
         owner_id: str | None = None,
         node_id: str | None = None,
         provider: str | None = None,
+        profile: str | None = None,
         desired_state: InstanceDesiredState | None = None,
         spec: InstanceSpec | dict[str, Any] | None = None,
         extra: dict[str, Any] | None = None,
@@ -95,6 +99,7 @@ class InstancesResource(SyncResource):
                 owner_id=owner_id,
                 node_id=node_id,
                 provider=provider,
+                profile=profile,
                 desired_state=desired_state,
                 spec=spec,
                 extra=extra,
@@ -201,6 +206,7 @@ class AsyncInstancesResource(AsyncResource):
         owner_id: str | None = None,
         node_id: str | None = None,
         provider: str | None = None,
+        profile: str | None = None,
         desired_state: InstanceDesiredState | None = None,
         spec: InstanceSpec | dict[str, Any] | None = None,
         extra: dict[str, Any] | None = None,
@@ -215,6 +221,7 @@ class AsyncInstancesResource(AsyncResource):
                 owner_id=owner_id,
                 node_id=node_id,
                 provider=provider,
+                profile=profile,
                 desired_state=desired_state,
                 spec=spec,
                 extra=extra,

@@ -9,7 +9,7 @@
 - **In scope**:
   - Core connectivity (always on): 5 tables (`users`, `nodes`, `relay_endpoints`, `connection_records`, `policy_rules`), local + external shadow auth, pairing, DeviceNet enrollment & signaling, DERP/STUN/TURN relays, optional `/internal/derp/verify`, domain-agnostic Policy Center + Ed25519 tickets, embeddable `pkg/server` library, `/console` UI, Go/Node/Python SDKs (`@fusionsync/control-sdk`, `fusion-control-sdk`), generic PEP library (`@fusionsync/gatekeeper`), OpenAPI 3.1.
   - Optional compute module (`internal/modules/compute`, enabled by `FUSION_MODULE_COMPUTE=true`, default off): `instances` table (zero foreign keys, nullable `node_id`), `compute` policy domain, `/v1/instances` & `/v1/hosts`, Redis leases + CAS `lease_epoch`, Click-to-Wake, `ProviderRegistry` + `SupervisorSlotProvider`, conditional Instances/Hosts pages in `/console`.
-  - Southbound executor contract (`pkg/southbound/v1` + `api/openapi/southbound-v1.yaml`): domain-agnostic slot lifecycle types and client using generic mount kinds (`app-home`, `workspace`, `cache`, `shared`).
+  - Southbound executor contract (`pkg/southbound/v1` + `api/openapi/southbound-v1.yaml`): domain-agnostic slot lifecycle types and client carrying an opaque runtime `profile` name and generic mount kinds (`app-home`, `workspace`, `cache`, `shared`). `fusion-control` remains unaware of what any profile executes.
 - **Out of scope**:
   - Executor implementations (bubblewrap, slot process spawning, cgroups, inner secret masking, slot runtime images) — owned by `fusion-supervisor`.
   - Application-specific domains or paths (e.g. `dsh`, `.dsh`, `dsh-home`) — owned by `L2 application plugins` and executor runtime profiles.

@@ -127,6 +127,7 @@ type AuthInjection struct {
 type EnsureRequest struct {
 	InstanceID    string          `json:"instanceId"`
 	Generation    int64           `json:"generation"`
+	Profile       string          `json:"profile,omitempty"`
 	Mode          Mode            `json:"mode"`
 	Auth          *AuthInjection  `json:"auth,omitempty"`
 	PluginContext json.RawMessage `json:"pluginContext,omitempty"`
@@ -165,6 +166,7 @@ type RuntimeSnapshot struct {
 type SlotStatus struct {
 	InstanceID     string          `json:"instanceId"`
 	Generation     int64           `json:"generation"`
+	Profile        string          `json:"profile,omitempty"`
 	Slot           int             `json:"slot"`
 	State          SlotState       `json:"state"`
 	Mode           Mode            `json:"mode"`
@@ -203,6 +205,7 @@ const (
 	ErrorCodeStaleEpoch      ErrorCode = "stale_epoch" // fencing rejected
 	ErrorCodeNoCapacity      ErrorCode = "no_capacity"
 	ErrorCodeInvalidMount    ErrorCode = "invalid_mount"
+	ErrorCodeInvalidProfile  ErrorCode = "invalid_profile"
 	ErrorCodeModeRejected    ErrorCode = "mode_rejected" // isolation insufficient for mode
 	ErrorCodeDraining        ErrorCode = "draining"
 	ErrorCodeInternal        ErrorCode = "internal"

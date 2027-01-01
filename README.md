@@ -32,7 +32,7 @@
 Registered through the exact same `pkg/server` module mechanism (`internal/modules/compute`):
 
 - **Off (default)**: zero `instances` migration (exactly 5 tables), no `compute` policy domain, no `/v1/instances` or `/v1/hosts` endpoints, and no Instances/Hosts pages in `/console`.
-- **On (`FUSION_MODULE_COMPUTE=true`)**: migrates `instances` (isolated `goose_db_version_compute`, zero foreign keys, nullable `node_id`), exposes `/v1/instances` and `/v1/hosts`, registers the `compute` policy domain + `DomainHandler`, enables Redis single-writer leases + DB CAS `lease_epoch` fencing, Click-to-Wake (`SetWakeHook` + `OnNodeReady`), `ProviderRegistry` + `SupervisorSlotProvider` (using domain-agnostic mount kinds `app-home`, `workspace`, `cache`, `shared`), and reveals Instances & Hosts pages in `/console`.
+- **On (`FUSION_MODULE_COMPUTE=true`)**: migrates `instances` (isolated `goose_db_version_compute`, zero foreign keys, nullable `node_id`), exposes `/v1/instances` and `/v1/hosts`, registers the `compute` policy domain + `DomainHandler`, enables Redis single-writer leases + DB CAS `lease_epoch` fencing, Click-to-Wake (`SetWakeHook` + `OnNodeReady`), `ProviderRegistry` + `SupervisorSlotProvider` (forwarding each instance's opaque `spec.profile` name and domain-agnostic mount kinds `app-home`, `workspace`, `cache`, `shared` without knowing what the profile runs), and reveals Instances & Hosts pages in `/console`.
 
 ### 3. Southbound Executor Protocol (`pkg/southbound/v1`)
 
@@ -66,8 +66,8 @@ flowchart TB
     HM["L2 application plugins (@fusionsync/dsh-*)<br/>Gatekeeper PEP + dsh domain"]
   end
 
-  subgraph Exec["Execution Side Only"]
-    HS["fusion-supervisor<br/>fusion-supervisor (implements pkg/southbound/v1)<br/>+ runtime images + Compose/Helm"]
+  subgraph Exec["Generic Execution Side Only"]
+    HS["fusion-supervisor<br/>generic executor (implements pkg/southbound/v1)<br/>+ profiles/v1 + Compose/Helm"]
   end
 
   BIZ --> HC
@@ -78,8 +78,8 @@ flowchart TB
   DERP -.optional verify.-> HC
   HM --> HC
   HM --> DN
+  HM -.provides profile & slot image.-> HS
   HS -->|implements pkg/southbound/v1| HC
-  HS -->|bundles packages| HM
 ```
 
 ## Relationships

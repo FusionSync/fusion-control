@@ -568,6 +568,9 @@ components:
         generation:
           type: integer
           format: int64
+        profile:
+          type: string
+          description: Optional runtime profile name resolved by the executor
         mode:
           $ref: "#/components/schemas/Mode"
         auth:
@@ -649,6 +652,9 @@ components:
         generation:
           type: integer
           format: int64
+        profile:
+          type: string
+          description: Runtime profile name active for this slot
         slot:
           type: integer
         state:
@@ -716,6 +722,7 @@ components:
         - stale_epoch
         - no_capacity
         - invalid_mount
+        - invalid_profile
         - mode_rejected
         - draining
         - internal

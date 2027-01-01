@@ -370,7 +370,7 @@ test('covers optional compute-module instances and hosts APIs', async () => {
     desiredState: 'running',
     phase,
     leaseEpoch: 2,
-    spec: { limits: { cpu_milli: 1000, memory_mib: 1024, pids: 256 }, mounts: [], idle_suspend_seconds: 1800 },
+    spec: { profile: 'static-web', limits: { cpu_milli: 1000, memory_mib: 1024, pids: 256 }, mounts: [], idle_suspend_seconds: 1800 },
     tunnelBase: `http://control.example.com/v1/instances/${INST_ID}/proxy`,
     createdAt: NOW_ISO,
     updatedAt: NOW_ISO,
@@ -404,7 +404,7 @@ test('covers optional compute-module instances and hosts APIs', async () => {
   });
 
   assert.equal((await client.instances.list()).length, 1);
-  assert.equal((await client.instances.create({ provider: 'supervisor_slot' })).id, INST_ID);
+  assert.equal((await client.instances.create({ provider: 'supervisor_slot', profile: 'static-web' })).spec.profile, 'static-web');
   assert.equal((await client.instances.get(INST_ID)).id, INST_ID);
   assert.equal((await client.instances.start(INST_ID)).phase, 'running');
   assert.equal((await client.instances.suspend(INST_ID)).phase, 'suspended');

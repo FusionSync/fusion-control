@@ -311,22 +311,26 @@ func TestComputeModuleEndToEndLifecycleWakeAndArchive(t *testing.T) {
 		t.Fatalf("register host failed: %d %v", st, hostResp)
 	}
 
-	// 6. Create + start instance -> verify generic mount kinds (`app-home`, `workspace`) sent southbound
+	// 6. Create + start instance -> verify profile and generic mount kinds (`app-home`, `workspace`) sent southbound
 	st, instResp, _ := doReq(t, http.MethodPost, ts.URL+"/v1/instances", tok, "en", map[string]any{
 		"provider": compute.ProviderSupervisorSlot,
+		"profile":  "static-web",
 		"startNow": true,
 	})
 	if st != http.StatusCreated || instResp["phase"] != "running" {
 		t.Fatalf("create+start instance failed: %d %v", st, instResp)
 	}
+	if specMap, ok := instResp["spec"].(map[string]any); !ok || specMap["profile"] != "static-web" {
+		t.Fatalf("expected spec.profile=static-web, got %v", instResp["spec"])
+	}
 	instID := instResp["id"].(string)
 	exec1.mu.Lock()
 	ensReq := exec1.lastEnsure
 	exec1.mu.Unlock()
-	if ensReq.InstanceID != instID || len(ensReq.Mounts) < 2 ||
+	if ensReq.InstanceID != instID || ensReq.Profile != "static-web" || len(ensReq.Mounts) < 2 ||
 		ensReq.Mounts[0].Kind != southboundv1.MountAppHome ||
 		ensReq.Mounts[1].Kind != southboundv1.MountWorkspace {
-		t.Fatalf("unexpected southbound EnsureRequest mounts: %+v", ensReq)
+		t.Fatalf("unexpected southbound EnsureRequest: %+v", ensReq)
 	}
 
 	// 7. Data-plane HTTP proxy + WebSocket echo

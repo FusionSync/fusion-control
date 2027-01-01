@@ -3,6 +3,7 @@ package compute
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -55,6 +56,7 @@ type InstanceMount struct {
 
 // InstanceSpec is the strongly-typed JSONB specification stored in instances.spec.
 type InstanceSpec struct {
+	Profile            string          `json:"profile,omitempty"`
 	Limits             InstanceLimits  `json:"limits"`
 	Mounts             []InstanceMount `json:"mounts"`
 	IdleSuspendSeconds int             `json:"idle_suspend_seconds"`
@@ -62,6 +64,7 @@ type InstanceSpec struct {
 
 // Normalize applies safe defaults to any unset technical fields.
 func (s *InstanceSpec) Normalize() {
+	s.Profile = strings.TrimSpace(s.Profile)
 	if s.Limits.CPUMilli <= 0 {
 		s.Limits.CPUMilli = 1000
 	}

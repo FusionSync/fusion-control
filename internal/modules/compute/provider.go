@@ -212,6 +212,7 @@ func (p *SupervisorSlotProvider) Start(ctx context.Context, inst Instance, spec 
 	resp, err := client.Ensure(ctx, southboundv1.EnsureRequest{
 		InstanceID: instID,
 		Generation: epoch,
+		Profile:    spec.Profile,
 		Mode:       southboundv1.ModeCloudHost,
 		Mounts:     mounts,
 		Limits: southboundv1.Limits{

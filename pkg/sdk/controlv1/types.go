@@ -201,6 +201,7 @@ type InstanceMount struct {
 
 // InstanceSpec is the strongly-typed specification of a compute instance.
 type InstanceSpec struct {
+	Profile            string          `json:"profile,omitempty"`
 	Limits             InstanceLimits  `json:"limits"`
 	Mounts             []InstanceMount `json:"mounts"`
 	IdleSuspendSeconds int             `json:"idle_suspend_seconds"`
@@ -211,6 +212,7 @@ type CreateInstanceRequest struct {
 	OwnerID      string         `json:"ownerId,omitempty"`
 	NodeID       string         `json:"nodeId,omitempty"`
 	Provider     string         `json:"provider,omitempty"`
+	Profile      string         `json:"profile,omitempty"`
 	DesiredState string         `json:"desiredState,omitempty"`
 	Spec         InstanceSpec   `json:"spec,omitempty"`
 	Extra        map[string]any `json:"extra,omitempty"`

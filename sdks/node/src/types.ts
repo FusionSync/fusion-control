@@ -448,6 +448,7 @@ export interface InstanceMount {
 }
 
 export interface InstanceSpec {
+  profile?: string;
   limits?: InstanceLimits;
   mounts?: InstanceMount[];
   idle_suspend_seconds?: number;
@@ -479,6 +480,7 @@ export interface CreateInstanceRequest {
   ownerId?: string;
   nodeId?: string;
   provider?: InstanceProvider | string;
+  profile?: string;
   desiredState?: InstanceDesiredState;
   spec?: InstanceSpec;
   extra?: Record<string, unknown>;

@@ -362,6 +362,7 @@ class InstanceMount(FusionModel):
 class InstanceSpec(FusionModel):
     """Specification stored in instances.spec (compute module)."""
 
+    profile: str | None = None
     limits: InstanceLimits = Field(default_factory=InstanceLimits)
     mounts: list[InstanceMount] = Field(default_factory=list)
     idle_suspend_seconds: int = 1800

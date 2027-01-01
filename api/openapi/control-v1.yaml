@@ -860,6 +860,7 @@ components:
     InstanceSpec:
       type: object
       properties:
+        profile: { type: string, description: "Optional runtime profile name forwarded to the compute executor" }
         limits: { $ref: "#/components/schemas/InstanceLimits" }
         mounts: { type: array, items: { $ref: "#/components/schemas/InstanceMount" } }
         idle_suspend_seconds: { type: integer }

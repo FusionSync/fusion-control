@@ -32,7 +32,7 @@ func TestHTTPClientRoundTrip(t *testing.T) {
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			t.Fatalf("decode ensure: %v", err)
 		}
-		if req.InstanceID != "inst-1" || len(req.Mounts) != 2 || req.Mounts[0].Kind != southboundv1.MountAppHome {
+		if req.InstanceID != "inst-1" || req.Profile != "static-web" || len(req.Mounts) != 2 || req.Mounts[0].Kind != southboundv1.MountAppHome {
 			t.Fatalf("unexpected ensure req: %+v", req)
 		}
 		_ = json.NewEncoder(w).Encode(southboundv1.EnsureResponse{
@@ -46,6 +46,7 @@ func TestHTTPClientRoundTrip(t *testing.T) {
 	mux.HandleFunc("GET /v1/slots/{id}", func(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(southboundv1.SlotStatus{
 			InstanceID: r.PathValue("id"),
+			Profile:    "static-web",
 			Slot:       0,
 			State:      southboundv1.SlotReady,
 			LeaseEpoch: 2,
@@ -83,6 +84,7 @@ func TestHTTPClientRoundTrip(t *testing.T) {
 	ens, err := client.Ensure(ctx, southboundv1.EnsureRequest{
 		InstanceID: "inst-1",
 		Generation: 2,
+		Profile:    "static-web",
 		Mode:       southboundv1.ModeCloudHost,
 		Mounts: []southboundv1.Mount{
 			{Kind: southboundv1.MountAppHome, Source: "instances/inst-1/app-home"},
@@ -95,7 +97,7 @@ func TestHTTPClientRoundTrip(t *testing.T) {
 	}
 
 	st, err := client.Get(ctx, "inst-1")
-	if err != nil || st.InstanceID != "inst-1" || st.LeaseEpoch != 2 {
+	if err != nil || st.InstanceID != "inst-1" || st.Profile != "static-web" || st.LeaseEpoch != 2 {
 		t.Fatalf("Get: %+v err=%v", st, err)
 	}
 

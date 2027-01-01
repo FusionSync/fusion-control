@@ -47,7 +47,7 @@ flowchart TB
 |---|---|
 | `cmd/fusion-control` | Single master binary: loads `server.LoadConfig()`, constructs `server.New()`, registers `internal/modules/compute` when `FUSION_MODULE_COMPUTE=true`, and runs `srv.Run()`. |
 | `pkg/server` | Public library API for running `fusion-control` and registering in-process `Module`s (migrations, policy handler, routes, i18n, console nav, mesh hooks, signal publish, presence, node archive, distributed leases). |
-| `pkg/southbound/v1` | Versioned southbound executor contract (`Ensure`, `Get`, `Drain`, `Revoke`, `Control`, `Capacity`, `ProxyBase`) using domain-agnostic mount kinds (`app-home`, `workspace`, `cache`, `shared`). |
+| `pkg/southbound/v1` | Versioned southbound executor contract (`Ensure`, `Get`, `Drain`, `Revoke`, `Control`, `Capacity`, `ProxyBase`) carrying an opaque runtime `profile` name and domain-agnostic mount kinds (`app-home`, `workspace`, `cache`, `shared`). |
 | `pkg/sdk/controlv1` | Northbound REST DTOs, route constants, Go HTTP client (core + optional compute methods), and HMAC webhook verifier. |
 | `pkg/sdk/meshv1` | DeviceNet wire protocol DTOs and HTTP client (`/v1/mesh/devicenet/*` and `/client/devicenet/*`). |
 | `internal/modules/compute` | Optional built-in compute module (`FUSION_MODULE_COMPUTE=true`): `instances` goose migrations, `compute` policy domain + `DomainHandler`, `HostRegistry`, `ProviderRegistry`, `SupervisorSlotProvider` (driving `pkg/southbound/v1`), Redis/memory leases + CAS `lease_epoch`, Click-to-Wake (`WakeHook` + `OnNodeReady`), and HTTP/WS data-plane proxy. |
@@ -130,14 +130,14 @@ sequenceDiagram
   participant Prov as SupervisorSlotProvider
   participant Exec as Executor (pkg/southbound/v1)
 
-  User->>API: POST /v1/instances { provider: "supervisor_slot", startNow: true }
+  User->>API: POST /v1/instances { provider: "supervisor_slot", profile: "static-web", startNow: true }
   API->>Comp: Create(principal, input)
   Comp->>DB: INSERT instances (phase='pending', lease_epoch=1)
   Comp->>Redis: AcquireLease("instance:<id>", holder, ttl)
   Comp->>DB: CAS UPDATE lease_epoch = lease_epoch + 1
   Comp->>Prov: Start(inst, spec, nextEpoch)
   Prov->>Exec: GET /v1/capacity (bin-pack fullest non-draining host)
-  Prov->>Exec: POST /v1/slots { instanceId, mounts: [app-home, workspace], lease.epoch }
+  Prov->>Exec: POST /v1/slots { instanceId, profile: "static-web", mounts: [app-home, workspace], lease.epoch }
   Exec-->>Prov: 200 { slot, state: "Ready", proxyBase }
   Comp->>DB: UPDATE provider_ref, phase='running'
   API-->>User: 201 InstanceView { phase: "running", leaseEpoch: 2 }

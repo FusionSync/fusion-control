@@ -157,6 +157,7 @@ export interface InstanceMount {
 }
 
 export interface InstanceSpec {
+  profile?: string;
   limits: InstanceLimits;
   mounts: InstanceMount[];
   idle_suspend_seconds: number;

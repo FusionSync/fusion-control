@@ -81,6 +81,7 @@ type createInstanceRequest struct {
 	OwnerID      string         `json:"ownerId"`
 	NodeID       string         `json:"nodeId"`
 	Provider     string         `json:"provider" validate:"omitempty,min=1,max=32"`
+	Profile      string         `json:"profile" validate:"omitempty,min=1,max=64"`
 	DesiredState string         `json:"desiredState" validate:"omitempty,oneof=running stopped"`
 	Spec         InstanceSpec   `json:"spec"`
 	Extra        map[string]any `json:"extra"`
@@ -102,10 +103,14 @@ func (h *routes) handleCreateInstance(c *gin.Context) {
 		h.rc.WriteError(c, http.StatusBadRequest, "validation_error", err.Error())
 		return
 	}
+	spec := req.Spec
+	if strings.TrimSpace(spec.Profile) == "" && strings.TrimSpace(req.Profile) != "" {
+		spec.Profile = strings.TrimSpace(req.Profile)
+	}
 	in := CreateInput{
 		Provider:     req.Provider,
 		DesiredState: req.DesiredState,
-		Spec:         req.Spec,
+		Spec:         spec,
 		Extra:        req.Extra,
 		StartNow:     req.StartNow,
 	}

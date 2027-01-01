@@ -471,7 +471,7 @@ def test_optional_compute_module_instances_and_hosts() -> None:
             "desiredState": "running",
             "phase": phase,
             "leaseEpoch": 2,
-            "spec": {"limits": {"cpu_milli": 1000, "memory_mib": 1024, "pids": 256}, "mounts": [], "idle_suspend_seconds": 1800},
+            "spec": {"profile": "static-web", "limits": {"cpu_milli": 1000, "memory_mib": 1024, "pids": 256}, "mounts": [], "idle_suspend_seconds": 1800},
             "tunnelBase": f"http://control.example.com/v1/instances/{inst_id}/proxy",
             "createdAt": NOW_ISO,
             "updatedAt": NOW_ISO,
@@ -512,7 +512,9 @@ def test_optional_compute_module_instances_and_hosts() -> None:
     http_client = httpx.Client(transport=httpx.MockTransport(handler))
     with FusionClient("http://control.example.com", token="tok", http_client=http_client) as client:
         assert len(client.instances.list()) == 1
-        assert client.instances.create(provider="supervisor_slot").id == inst_id
+        created = client.instances.create(provider="supervisor_slot", profile="static-web")
+        assert created.id == inst_id
+        assert created.spec.profile == "static-web"
         assert client.instances.get(inst_id).id == inst_id
         assert client.instances.start(inst_id).phase == "running"
         assert client.instances.suspend(inst_id).phase == "suspended"
