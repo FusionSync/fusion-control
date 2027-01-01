@@ -1,6 +1,6 @@
 # Architecture Decision Records
 
-Key architectural decisions for `harness-control` (master control program with a pure connectivity core):
+Key architectural decisions for `fusion-control` (master control program with a pure connectivity core):
 
 | ADR | Title | Status |
 |---|---|---|

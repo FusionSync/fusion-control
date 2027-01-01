@@ -1,15 +1,15 @@
-"""Public exports for the harness-control Python SDK."""
+"""Public exports for the fusion-control Python SDK."""
 
-from harness_control.client import AsyncHarnessClient, HarnessClient
-from harness_control.errors import (
+from fusion_control.client import AsyncFusionClient, FusionClient
+from fusion_control.errors import (
     AuthenticationError,
     ConflictError,
-    HarnessAPIError,
+    FusionApiError,
     NotFoundError,
     PermissionDeniedError,
     ValidationError,
 )
-from harness_control.models import (
+from fusion_control.models import (
     AuthTokenResponse,
     ConnectionList,
     ConnectionRecord,
@@ -50,13 +50,13 @@ from harness_control.models import (
     User,
     UserStatus,
 )
-from harness_control.resources import UNSET
+from fusion_control.resources import UNSET
 
 __version__ = "1.0.0"
 
 __all__ = [
     "UNSET",
-    "AsyncHarnessClient",
+    "AsyncFusionClient",
     "AuthTokenResponse",
     "AuthenticationError",
     "ConflictError",
@@ -65,8 +65,8 @@ __all__ = [
     "ConnectionStatus",
     "ConsoleModuleNav",
     "DomainCapabilities",
-    "HarnessAPIError",
-    "HarnessClient",
+    "FusionApiError",
+    "FusionClient",
     "HealthStatus",
     "HostCapacity",
     "HostNode",

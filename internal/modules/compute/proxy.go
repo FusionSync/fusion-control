@@ -16,7 +16,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 
-	"github.com/FusionSync/harness-control/pkg/server"
+	"github.com/FusionSync/fusion-control/pkg/server"
 )
 
 // RFC 6455 unmasked server->client Close frame with status code 1008 (Policy Violation: 0x03F0).

@@ -1,13 +1,13 @@
 """Optional compute module resource sub-client (/v1/instances/* and /v1/hosts/*).
 
-Available when harness-control runs with HARNESS_MODULE_COMPUTE=true.
+Available when fusion-control runs with FUSION_MODULE_COMPUTE=true.
 """
 
 from __future__ import annotations
 
 from typing import Any
 
-from harness_control.models import (
+from fusion_control.models import (
     HostNode,
     Instance,
     InstanceDesiredState,
@@ -15,7 +15,7 @@ from harness_control.models import (
     InstanceSpec,
     OkResponse,
 )
-from harness_control.resources._base import (
+from fusion_control.resources._base import (
     AsyncResource,
     SyncResource,
     clean_params,
@@ -66,7 +66,7 @@ class InstancesResource(SyncResource):
         provider: str | None = None,
         accept_language: str | None = None,
     ) -> list[Instance]:
-        """GET /v1/instances — list compute instances (requires HARNESS_MODULE_COMPUTE=true)."""
+        """GET /v1/instances — list compute instances (requires FUSION_MODULE_COMPUTE=true)."""
         data = self._client._request(
             "GET",
             "/v1/instances",
@@ -186,7 +186,7 @@ class AsyncInstancesResource(AsyncResource):
         provider: str | None = None,
         accept_language: str | None = None,
     ) -> list[Instance]:
-        """GET /v1/instances — list compute instances (requires HARNESS_MODULE_COMPUTE=true)."""
+        """GET /v1/instances — list compute instances (requires FUSION_MODULE_COMPUTE=true)."""
         data = await self._client._request(
             "GET",
             "/v1/instances",

@@ -16,13 +16,13 @@ import (
 	"gorm.io/datatypes"
 	"gorm.io/gorm"
 
-	"github.com/FusionSync/harness-control/internal/control/auth"
-	"github.com/FusionSync/harness-control/internal/control/lease"
-	"github.com/FusionSync/harness-control/internal/control/policy"
-	"github.com/FusionSync/harness-control/internal/control/signal"
-	"github.com/FusionSync/harness-control/internal/control/store"
-	"github.com/FusionSync/harness-control/internal/pkg/clock"
-	"github.com/FusionSync/harness-control/pkg/sdk/meshv1"
+	"github.com/FusionSync/fusion-control/internal/control/auth"
+	"github.com/FusionSync/fusion-control/internal/control/lease"
+	"github.com/FusionSync/fusion-control/internal/control/policy"
+	"github.com/FusionSync/fusion-control/internal/control/signal"
+	"github.com/FusionSync/fusion-control/internal/control/store"
+	"github.com/FusionSync/fusion-control/internal/pkg/clock"
+	"github.com/FusionSync/fusion-control/pkg/sdk/meshv1"
 )
 
 // Sentinel errors for Mesh / Node / Connection services.

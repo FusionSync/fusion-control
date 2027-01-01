@@ -9,7 +9,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
-	"github.com/FusionSync/harness-control/internal/control/console"
+	"github.com/FusionSync/fusion-control/internal/control/console"
 )
 
 func TestConsoleMountAndSPAFallback(t *testing.T) {

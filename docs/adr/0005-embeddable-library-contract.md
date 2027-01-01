@@ -5,12 +5,12 @@
 
 ## Context
 
-Higher-layer applications—most notably Layer 3 (`harness-sandbox`)—need to run on top of `harness-control` and add their own database tables (e.g., `instances`), in-process `DomainHandler` policy hooks, HTTP route groups, WakeHook signal interception, localized i18n messages, and console navigation pages. Forking `harness-control` or duplicating its control plane in L3 would violate the single-source-of-truth rule; importing `internal/control/*` from another repository is blocked by Go's `internal/` visibility rules.
+Higher-layer applications—most notably Layer 3 (`fusion-supervisor`)—need to run on top of `fusion-control` and add their own database tables (e.g., `instances`), in-process `DomainHandler` policy hooks, HTTP route groups, WakeHook signal interception, localized i18n messages, and console navigation pages. Forking `fusion-control` or duplicating its control plane in L3 would violate the single-source-of-truth rule; importing `internal/control/*` from another repository is blocked by Go's `internal/` visibility rules.
 
 ## Decision
 
-1. **Dual-mode packaging (`cmd/harness-control` + `pkg/server`)**:
-   - `cmd/harness-control` is a thin wrapper around `pkg/server`.
+1. **Dual-mode packaging (`cmd/fusion-control` + `pkg/server`)**:
+   - `cmd/fusion-control` is a thin wrapper around `pkg/server`.
    - `pkg/server` exposes a small, stable public API: `LoadConfig` / `DefaultConfig`, `New`, `RegisterModule`, `Handler`, `Engine`, `Run`, and `Close`.
    - All `internal/control/*` packages remain strictly private.
 2. **Module isolation primitives**:
@@ -25,6 +25,6 @@ Higher-layer applications—most notably Layer 3 (`harness-sandbox`)—need to r
 
 ## Consequences
 
-- **Positive**: L3 (`harness-sandbox`) or any third-party Go platform can compose a single deployable binary with full L1 + L3 capabilities while keeping `harness-control` 100% free of higher-layer concepts.
-- **Positive**: Standalone users running `cmd/harness-control` see a clean L1-only console and 5-table database with zero unused modules.
+- **Positive**: L3 (`fusion-supervisor`) or any third-party Go platform can compose a single deployable binary with full L1 + L3 capabilities while keeping `fusion-control` 100% free of higher-layer concepts.
+- **Positive**: Standalone users running `cmd/fusion-control` see a clean L1-only console and 5-table database with zero unused modules.
 - **Trade-off**: `pkg/server` maintains a clean public adapter layer for policy and config types so `internal/control/*` can evolve without breaking embedders.

@@ -1,8 +1,8 @@
-// Command harness-control is the single master control program for the Harness matrix:
+// Command fusion-control is the single master control program for the Fusion matrix:
 //   - Core connectivity control plane (always on): 5 tables (users, nodes, relay_endpoints,
 //     connection_records, policy_rules), auth, signaling WS, optional /internal/derp/verify,
 //     domain-agnostic Policy Center with Ed25519 tickets, and /console UI.
-//   - Optional built-in compute module (HARNESS_MODULE_COMPUTE=true, default off):
+//   - Optional built-in compute module (FUSION_MODULE_COMPUTE=true, default off):
 //     instances table, scheduling, Redis leases, Click-to-Wake, /v1/instances & /v1/hosts,
 //     southbound executor driver (pkg/southbound/v1), and Instances/Hosts console pages.
 package main
@@ -15,14 +15,14 @@ import (
 	"os/signal"
 	"syscall"
 
-	"github.com/FusionSync/harness-control/internal/modules/compute"
-	"github.com/FusionSync/harness-control/pkg/server"
+	"github.com/FusionSync/fusion-control/internal/modules/compute"
+	"github.com/FusionSync/fusion-control/pkg/server"
 )
 
 func main() {
 	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
 	if err := run(logger); err != nil {
-		logger.Error("harness-control exited with error", "err", err)
+		logger.Error("fusion-control exited with error", "err", err)
 		os.Exit(1)
 	}
 }
@@ -46,7 +46,7 @@ func run(logger *slog.Logger) error {
 		if _, err := compute.Register(ctx, srv, compute.OptionsFromConfig(cfg)); err != nil {
 			return fmt.Errorf("register compute module: %w", err)
 		}
-		logger.Info("enabled optional compute module (HARNESS_MODULE_COMPUTE=true)")
+		logger.Info("enabled optional compute module (FUSION_MODULE_COMPUTE=true)")
 	}
 
 	return srv.Run(ctx)

@@ -1,0 +1,49 @@
+{
+  "name": "@fusionsync/gatekeeper",
+  "version": "1.0.0",
+  "description": "Domain-agnostic Policy Enforcement Point (PEP) library for fusion-control: offline Ed25519 ticket verification, capability matching, canonical path jailing, strict URL normalization, header scrubbing, bounded decompression, and a pluggable HTTP/WS PEP pipeline.",
+  "type": "module",
+  "license": "Apache-2.0",
+  "author": "Ryan Carter <fusyn.top@gmail.com>",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "sideEffects": false,
+  "main": "./dist/index.cjs",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "import": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "require": {
+        "types": "./dist/index.d.cts",
+        "default": "./dist/index.cjs"
+      }
+    }
+  },
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "build": "tsup",
+    "test": "node --test test/*.test.mjs"
+  },
+  "keywords": [
+    "fusion-control",
+    "gatekeeper",
+    "pep",
+    "ed25519",
+    "security",
+    "typescript"
+  ],
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "tsup": "^8.3.5",
+    "typescript": "^5.7.2"
+  }
+}

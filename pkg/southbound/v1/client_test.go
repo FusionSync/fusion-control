@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	southboundv1 "github.com/FusionSync/harness-control/pkg/southbound/v1"
+	southboundv1 "github.com/FusionSync/fusion-control/pkg/southbound/v1"
 )
 
 func TestHTTPClientRoundTrip(t *testing.T) {

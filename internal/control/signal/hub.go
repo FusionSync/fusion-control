@@ -15,7 +15,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/gorilla/websocket"
 
-	"github.com/FusionSync/harness-control/internal/pkg/clock"
+	"github.com/FusionSync/fusion-control/internal/pkg/clock"
 )
 
 // ErrChannelUnauthorized is returned when a signaling WS channel token is invalid or expired.

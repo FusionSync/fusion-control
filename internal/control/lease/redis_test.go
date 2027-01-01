@@ -14,7 +14,7 @@ func TestRedisManagerIntegration(t *testing.T) {
 	}
 
 	ctx := context.Background()
-	prefix := "harness_test_" + time.Now().UTC().Format("150405.000000")
+	prefix := "fusion_test_" + time.Now().UTC().Format("150405.000000")
 	mgr, err := NewRedisManager(RedisConfig{
 		URL:       addr,
 		KeyPrefix: prefix,

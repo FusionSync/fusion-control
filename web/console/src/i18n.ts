@@ -4,7 +4,7 @@ import { initReactI18next } from 'react-i18next';
 import en from './locales/en.json';
 import zhCN from './locales/zh-CN.json';
 
-export const LANGUAGE_STORAGE_KEY = 'harness_console_lang';
+export const LANGUAGE_STORAGE_KEY = 'fusion_console_lang';
 
 export type SupportedLocale = 'en' | 'zh-CN';
 

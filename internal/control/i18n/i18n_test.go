@@ -3,7 +3,7 @@ package i18n_test
 import (
 	"testing"
 
-	"github.com/FusionSync/harness-control/internal/control/i18n"
+	"github.com/FusionSync/fusion-control/internal/control/i18n"
 )
 
 func TestNegotiateLocale(t *testing.T) {

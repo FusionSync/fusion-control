@@ -1,4 +1,4 @@
-module github.com/FusionSync/harness-control
+module github.com/FusionSync/fusion-control
 
 // Go 1.23 with mature open-source infrastructure libraries:
 // GORM (PostgreSQL 16 + pure-Go SQLite), goose/v3 migrations, Gin + validator/v10,

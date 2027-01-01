@@ -10,8 +10,8 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 
-	"github.com/FusionSync/harness-control/internal/control/mesh"
-	"github.com/FusionSync/harness-control/pkg/sdk/meshv1"
+	"github.com/FusionSync/fusion-control/internal/control/mesh"
+	"github.com/FusionSync/fusion-control/pkg/sdk/meshv1"
 )
 
 // -----------------------------------------------------------------------------

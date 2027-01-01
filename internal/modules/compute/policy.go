@@ -7,7 +7,7 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/FusionSync/harness-control/pkg/server"
+	"github.com/FusionSync/fusion-control/pkg/server"
 )
 
 // PolicyDomain is the capability domain owned by the optional compute module.

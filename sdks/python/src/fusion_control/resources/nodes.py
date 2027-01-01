@@ -5,8 +5,8 @@ from __future__ import annotations
 from collections.abc import Iterable
 from typing import Any
 
-from harness_control.models import Node, NodeStatus, PairExchangeResponse, PairingCode
-from harness_control.resources._base import (
+from fusion_control.models import Node, NodeStatus, PairExchangeResponse, PairingCode
+from fusion_control.resources._base import (
     AsyncResource,
     SyncResource,
     clean_params,

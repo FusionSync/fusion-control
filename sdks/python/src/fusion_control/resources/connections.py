@@ -5,13 +5,13 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
-from harness_control.models import (
+from fusion_control.models import (
     ConnectionList,
     ConnectionRecord,
     ConnectionStatus,
     PathKind,
 )
-from harness_control.resources._base import (
+from fusion_control.resources._base import (
     AsyncResource,
     SyncResource,
     clean_params,

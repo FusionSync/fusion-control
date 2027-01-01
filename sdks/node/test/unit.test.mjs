@@ -3,9 +3,9 @@ import { createRequire } from 'node:module';
 import test from 'node:test';
 
 import {
-  HarnessAPIError,
-  HarnessControlClient,
-  isHarnessAPIError,
+  FusionApiError,
+  FusionControlClient,
+  isFusionApiError,
 } from '../dist/index.js';
 
 const NOW_ISO = '2026-01-15T12:00:00Z';
@@ -111,9 +111,9 @@ function samplePolicy(effect = 'allow') {
 test('dual ESM and CJS exports load cleanly', () => {
   const require = createRequire(import.meta.url);
   const cjs = require('../dist/index.cjs');
-  assert.equal(typeof cjs.HarnessControlClient, 'function');
-  assert.equal(typeof cjs.HarnessAPIError, 'function');
-  assert.equal(typeof cjs.isHarnessAPIError, 'function');
+  assert.equal(typeof cjs.FusionControlClient, 'function');
+  assert.equal(typeof cjs.FusionApiError, 'function');
+  assert.equal(typeof cjs.isFusionApiError, 'function');
 });
 
 test('covers all L1 API domains, query serialization, Accept-Language, and dynamic getToken', async () => {
@@ -204,7 +204,7 @@ test('covers all L1 API domains, query serialization, Accept-Language, and dynam
     return jsonResponse({ code: 'not_found', message: `unexpected ${method} ${p}` }, 404);
   };
 
-  const client = new HarnessControlClient({
+  const client = new FusionControlClient({
     baseUrl: 'http://control.example.com/',
     getToken: async () => dynamicToken,
     acceptLanguage: 'en-US',
@@ -323,8 +323,8 @@ test('covers all L1 API domains, query serialization, Accept-Language, and dynam
   assert.equal(mods[0].module, 'notes');
 });
 
-test('maps non-2xx JSON and plain-text errors to HarnessAPIError', async () => {
-  const client = new HarnessControlClient({
+test('maps non-2xx JSON and plain-text errors to FusionApiError', async () => {
+  const client = new FusionControlClient({
     baseUrl: 'http://control.example.com',
     fetch: async (input) => {
       const url = new URL(String(input));
@@ -338,8 +338,8 @@ test('maps non-2xx JSON and plain-text errors to HarnessAPIError', async () => {
   await assert.rejects(
     () => client.auth.me(),
     (err) => {
-      assert.equal(isHarnessAPIError(err), true);
-      assert.equal(err instanceof HarnessAPIError, true);
+      assert.equal(isFusionApiError(err), true);
+      assert.equal(err instanceof FusionApiError, true);
       assert.equal(err.status, 401);
       assert.equal(err.code, 'unauthenticated');
       assert.equal(err.message, 'missing bearer token');
@@ -351,7 +351,7 @@ test('maps non-2xx JSON and plain-text errors to HarnessAPIError', async () => {
   await assert.rejects(
     () => client.readyz(),
     (err) => {
-      assert.equal(isHarnessAPIError(err), true);
+      assert.equal(isFusionApiError(err), true);
       assert.equal(err.status, 503);
       assert.equal(err.code, 'http_503');
       assert.equal(err.message, 'upstream unavailable');
@@ -384,7 +384,7 @@ test('covers optional compute-module instances and hosts APIs', async () => {
     lastHeartbeat: NOW_ISO,
   });
 
-  const client = new HarnessControlClient({
+  const client = new FusionControlClient({
     baseUrl: 'http://control.example.com',
     token: 'tok-admin',
     fetch: async (input, init) => {

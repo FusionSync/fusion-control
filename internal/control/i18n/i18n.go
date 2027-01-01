@@ -17,7 +17,7 @@ import (
 var localeFS embed.FS
 
 const (
-	ctxLocalizerKey = "harness.i18n.localizer"
+	ctxLocalizerKey = "fusion.i18n.localizer"
 
 	LocaleEn   = "en"
 	LocaleZhCN = "zh-CN"

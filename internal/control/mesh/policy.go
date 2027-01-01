@@ -7,8 +7,8 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/FusionSync/harness-control/internal/control/policy"
-	"github.com/FusionSync/harness-control/internal/control/store"
+	"github.com/FusionSync/fusion-control/internal/control/policy"
+	"github.com/FusionSync/fusion-control/internal/control/store"
 )
 
 // PolicyDomain is the capability domain owned by the mesh networking module.

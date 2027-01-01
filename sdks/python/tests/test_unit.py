@@ -1,4 +1,4 @@
-"""Unit tests for the harness-control Python SDK using httpx.MockTransport."""
+"""Unit tests for the fusion-control Python SDK using httpx.MockTransport."""
 
 from __future__ import annotations
 
@@ -9,12 +9,12 @@ from typing import Any
 import httpx
 import pytest
 
-from harness_control import (
-    AsyncHarnessClient,
+from fusion_control import (
+    AsyncFusionClient,
     AuthenticationError,
     ConflictError,
-    HarnessAPIError,
-    HarnessClient,
+    FusionApiError,
+    FusionClient,
     NotFoundError,
     PermissionDeniedError,
     PolicyCapability,
@@ -260,7 +260,7 @@ def test_sync_all_domains_and_headers() -> None:
 
     transport = httpx.MockTransport(handler)
     http_client = httpx.Client(transport=transport)
-    with HarnessClient(
+    with FusionClient(
         "http://control.example.com/",
         accept_language="en-US",
         http_client=http_client,
@@ -386,7 +386,7 @@ def test_sync_all_domains_and_headers() -> None:
         mods = client.list_console_modules()
         assert len(mods) == 1 and mods[0].module == "notes"
 
-    # Injected client should NOT be closed by HarnessClient.__exit__
+    # Injected client should NOT be closed by FusionClient.__exit__
     assert not http_client.is_closed
     http_client.close()
 
@@ -400,10 +400,10 @@ def test_sync_all_domains_and_headers() -> None:
         (404, NotFoundError),
         (409, ConflictError),
         (422, ValidationError),
-        (500, HarnessAPIError),
+        (500, FusionApiError),
     ],
 )
-def test_error_hierarchy_mapping(status_code: int, expected_cls: type[HarnessAPIError]) -> None:
+def test_error_hierarchy_mapping(status_code: int, expected_cls: type[FusionApiError]) -> None:
     def handler(_req: httpx.Request) -> httpx.Response:
         return httpx.Response(
             status_code,
@@ -411,7 +411,7 @@ def test_error_hierarchy_mapping(status_code: int, expected_cls: type[HarnessAPI
         )
 
     http_client = httpx.Client(transport=httpx.MockTransport(handler))
-    client = HarnessClient("http://control.example.com", http_client=http_client)
+    client = FusionClient("http://control.example.com", http_client=http_client)
     try:
         with pytest.raises(expected_cls) as exc_info:
             client.auth.me()
@@ -441,7 +441,7 @@ async def test_async_client_context_and_overrides() -> None:
         return httpx.Response(200, json={"status": "ok"})
 
     async_http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
-    async with AsyncHarnessClient(
+    async with AsyncFusionClient(
         "http://control.example.com",
         accept_language="en-US",
         http_client=async_http,
@@ -510,7 +510,7 @@ def test_optional_compute_module_instances_and_hosts() -> None:
         return httpx.Response(404, json={"code": "not_found", "message": f"{m} {p}"})
 
     http_client = httpx.Client(transport=httpx.MockTransport(handler))
-    with HarnessClient("http://control.example.com", token="tok", http_client=http_client) as client:
+    with FusionClient("http://control.example.com", token="tok", http_client=http_client) as client:
         assert len(client.instances.list()) == 1
         assert client.instances.create(provider="supervisor_slot").id == inst_id
         assert client.instances.get(inst_id).id == inst_id

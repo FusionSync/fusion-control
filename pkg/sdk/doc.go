@@ -1,2 +1,2 @@
-// Package sdk groups public Go wire contracts and HTTP clients for harness-control.
+// Package sdk groups public Go wire contracts and HTTP clients for fusion-control.
 package sdk

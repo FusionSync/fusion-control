@@ -9,8 +9,8 @@ import (
 	"github.com/go-playground/validator/v10"
 	"github.com/google/uuid"
 
-	"github.com/FusionSync/harness-control/pkg/server"
-	southboundv1 "github.com/FusionSync/harness-control/pkg/southbound/v1"
+	"github.com/FusionSync/fusion-control/pkg/server"
+	southboundv1 "github.com/FusionSync/fusion-control/pkg/southbound/v1"
 )
 
 type routes struct {

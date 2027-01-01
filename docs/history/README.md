@@ -1,6 +1,6 @@
 # Historical Design Notes
 
-This directory preserves pre-split architectural stage notes extracted for provenance when `harness-control` was separated into a standalone Layer 1 repository.
+This directory preserves pre-split architectural stage notes extracted for provenance when `fusion-control` was separated into a standalone Layer 1 repository.
 
 - [`09-stage5-device-mapping-permissions-console.md`](09-stage5-device-mapping-permissions-console.md)
 - [`10-v2-clean-6table-and-extensible-policy-spec.md`](10-v2-clean-6table-and-extensible-policy-spec.md)

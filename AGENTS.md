@@ -1,18 +1,18 @@
-# AGENTS.md — Contributor & AI Agent Rules for `harness-control`
+# AGENTS.md — Contributor & AI Agent Rules for `fusion-control`
 
-> **Start here**: Read [`WORLD.md`](../harness/WORLD.md) first for the Harness matrix vision, glossary, layer map, and cross-repo design iron laws.
+> **Start here**: Read [`WORLD.md`](../fusion/WORLD.md) (GitHub: [`https://github.com/FusionSync/fusion/blob/main/WORLD.md`](https://github.com/FusionSync/fusion/blob/main/WORLD.md)) first for the Fusion matrix vision, glossary, layer map, and cross-repo design iron laws.
 
 ## 1. Repository Scope Boundary
 
-`harness-control` is the **single master control program** with a pure connectivity core and a first-party optional compute module.
+`fusion-control` is the **single master control program** with a pure connectivity core and a first-party optional compute module.
 
 - **In scope**:
-  - Core connectivity (always on): 5 tables (`users`, `nodes`, `relay_endpoints`, `connection_records`, `policy_rules`), local + external shadow auth, pairing, DeviceNet enrollment & signaling, DERP/STUN/TURN relays, optional `/internal/derp/verify`, domain-agnostic Policy Center + Ed25519 tickets, embeddable `pkg/server` library, `/console` UI, Go/Node/Python SDKs, OpenAPI 3.1.
-  - Optional compute module (`internal/modules/compute`, enabled by `HARNESS_MODULE_COMPUTE=true`, default off): `instances` table (zero foreign keys, nullable `node_id`), `compute` policy domain, `/v1/instances` & `/v1/hosts`, Redis leases + CAS `lease_epoch`, Click-to-Wake, `ProviderRegistry` + `SupervisorSlotProvider`, conditional Instances/Hosts pages in `/console`.
+  - Core connectivity (always on): 5 tables (`users`, `nodes`, `relay_endpoints`, `connection_records`, `policy_rules`), local + external shadow auth, pairing, DeviceNet enrollment & signaling, DERP/STUN/TURN relays, optional `/internal/derp/verify`, domain-agnostic Policy Center + Ed25519 tickets, embeddable `pkg/server` library, `/console` UI, Go/Node/Python SDKs (`@fusionsync/control-sdk`, `fusion-control-sdk`), generic PEP library (`@fusionsync/gatekeeper`), OpenAPI 3.1.
+  - Optional compute module (`internal/modules/compute`, enabled by `FUSION_MODULE_COMPUTE=true`, default off): `instances` table (zero foreign keys, nullable `node_id`), `compute` policy domain, `/v1/instances` & `/v1/hosts`, Redis leases + CAS `lease_epoch`, Click-to-Wake, `ProviderRegistry` + `SupervisorSlotProvider`, conditional Instances/Hosts pages in `/console`.
   - Southbound executor contract (`pkg/southbound/v1` + `api/openapi/southbound-v1.yaml`): domain-agnostic slot lifecycle types and client using generic mount kinds (`app-home`, `workspace`, `cache`, `shared`).
 - **Out of scope**:
-  - Executor implementations (bubblewrap, slot process spawning, cgroups, inner secret masking, slot runtime images) — owned by `harness-sandbox`.
-  - Application-specific domains or paths (e.g. `dsh`, `.dsh`, `dsh-home`) — owned by `harness-mesh` and executor runtime profiles.
+  - Executor implementations (bubblewrap, slot process spawning, cgroups, inner secret masking, slot runtime images) — owned by `fusion-supervisor`.
+  - Application-specific domains or paths (e.g. `dsh`, `.dsh`, `dsh-home`) — owned by `L2 application plugins` and executor runtime profiles.
   - Multi-tenant billing or enterprise asset inventories.
 
 ## 2. Hard Prohibitions
@@ -20,8 +20,8 @@
 Any change violating these rules must be rejected:
 
 1. **Zero `dsh` or `sandbox` tokens in code**: Never introduce `dsh`, `.dsh`, `dsh-home`, or `sandbox` in Go code, SQL migrations, OpenAPI specs, SDKs, console sources, i18n catalogs, Dockerfile, or CI. (`TestRepositorySanitizationClean` enforces this automatically.)
-2. **One-way dependency**: Never import or reference `harness-mesh` or `harness-sandbox` packages.
-3. **Compute module must stay optional (default off)**: With `HARNESS_MODULE_COMPUTE=false` (default), `harness-control` must migrate exactly 5 tables, register zero compute routes/capabilities, and hide Instances/Hosts in `/console`.
+2. **One-way dependency**: Never import or reference `L2 application plugins` or `fusion-supervisor` packages.
+3. **Compute module must stay optional (default off)**: With `FUSION_MODULE_COMPUTE=false` (default), `fusion-control` must migrate exactly 5 tables, register zero compute routes/capabilities, and hide Instances/Hosts in `/console`.
 4. **Never hard-delete `nodes`**: Dead/retired nodes (and nodes linked to deleted instances) are only marked `status = 'archived'`.
 5. **No GORM `AutoMigrate`**: Every schema change must be an explicit versioned `goose/v3` SQL migration in both `postgres/` and `sqlite/`.
 6. **No hand-rolled infrastructure**: Use mature libraries only (`Gin`, `GORM`, `goose/v3`, `go-redis/v9`, `golang-jwt/v5`, `go-i18n/v2`, `React`, `Mantine v7`, `@antv/x6`, `i18next`).
@@ -40,9 +40,9 @@ CGO_ENABLED=0 go build ./...
 go test -race -count=1 ./...
 
 # 2. Real Docker PostgreSQL 16 + Redis 7 integration tests (BOTH compute OFF=5 tables and ON=6 tables)
-docker run --rm -d --name hc-pg -e POSTGRES_DB=harness_test -e POSTGRES_USER=harness -e POSTGRES_PASSWORD=harness_test_password -p 15432:5432 postgres:16-alpine
+docker run --rm -d --name hc-pg -e POSTGRES_DB=fusion_test -e POSTGRES_USER=fusion -e POSTGRES_PASSWORD=fusion_test_password -p 15432:5432 postgres:16-alpine
 docker run --rm -d --name hc-redis -p 16379:6379 redis:7-alpine
-TEST_POSTGRES_DSN="postgres://harness:harness_test_password@127.0.0.1:15432/harness_test?sslmode=disable" \
+TEST_POSTGRES_DSN="postgres://fusion:fusion_test_password@127.0.0.1:15432/fusion_test?sslmode=disable" \
 TEST_REDIS_URL="redis://127.0.0.1:16379/0" \
   go test -v -race -count=1 ./internal/control/store/... ./internal/control/lease/... ./internal/control/api/... ./internal/modules/compute/...
 docker rm -f hc-pg hc-redis
@@ -50,11 +50,12 @@ docker rm -f hc-pg hc-redis
 # 3. Embedded web console
 (cd web/console && npm ci --no-audit --no-fund && npm run typecheck && npm run build)
 
-# 4. SDK verification (including live E2E against compiled binary)
-CGO_ENABLED=0 go build -o /tmp/harness-control ./cmd/harness-control
-(cd sdks/node && npm ci --no-audit --no-fund && npm run typecheck && npm run build && HARNESS_CONTROL_BIN=/tmp/harness-control npm test)
-HARNESS_CONTROL_BIN=/tmp/harness-control pytest -v sdks/python/tests
-rm -f /tmp/harness-control
+# 4. SDK & generic gatekeeper verification (including live E2E against compiled binary)
+CGO_ENABLED=0 go build -o /tmp/fusion-control ./cmd/fusion-control
+(cd sdks/node && npm ci --no-audit --no-fund && npm run typecheck && npm run build && FUSION_CONTROL_BIN=/tmp/fusion-control npm test)
+(cd sdks/gatekeeper && npm ci --no-audit --no-fund && npm run typecheck && npm run build && npm test)
+FUSION_CONTROL_BIN=/tmp/fusion-control pytest -v sdks/python/tests
+rm -f /tmp/fusion-control
 
 # 5. OpenAPI route parity (control-v1 + southbound-v1) & sanitization gate
 go test -v -count=1 ./test/contract/...

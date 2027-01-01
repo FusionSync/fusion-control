@@ -12,7 +12,7 @@ import (
 	"time"
 )
 
-// APIError wraps a non-2xx harness-control HTTP response.
+// APIError wraps a non-2xx fusion-control HTTP response.
 type APIError struct {
 	StatusCode int
 	Err        Error
@@ -120,7 +120,7 @@ func (c *HTTPClient) ListConsoleModules(ctx context.Context) ([]ConsoleModuleNav
 	return resp.Modules, err
 }
 
-// Optional compute module APIs (HARNESS_MODULE_COMPUTE=true)
+// Optional compute module APIs (FUSION_MODULE_COMPUTE=true)
 
 func (c *HTTPClient) ListInstances(ctx context.Context) ([]InstanceView, error) {
 	var resp struct {

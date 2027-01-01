@@ -12,19 +12,19 @@ import (
 	"github.com/go-playground/validator/v10"
 	"github.com/google/uuid"
 
-	"github.com/FusionSync/harness-control/internal/control/auth"
-	"github.com/FusionSync/harness-control/internal/control/console"
-	ctli18n "github.com/FusionSync/harness-control/internal/control/i18n"
-	"github.com/FusionSync/harness-control/internal/control/ice"
-	"github.com/FusionSync/harness-control/internal/control/mesh"
-	"github.com/FusionSync/harness-control/internal/control/policy"
-	"github.com/FusionSync/harness-control/internal/control/signal"
-	"github.com/FusionSync/harness-control/internal/control/store"
-	"github.com/FusionSync/harness-control/pkg/sdk/controlv1"
-	"github.com/FusionSync/harness-control/pkg/sdk/meshv1"
+	"github.com/FusionSync/fusion-control/internal/control/auth"
+	"github.com/FusionSync/fusion-control/internal/control/console"
+	ctli18n "github.com/FusionSync/fusion-control/internal/control/i18n"
+	"github.com/FusionSync/fusion-control/internal/control/ice"
+	"github.com/FusionSync/fusion-control/internal/control/mesh"
+	"github.com/FusionSync/fusion-control/internal/control/policy"
+	"github.com/FusionSync/fusion-control/internal/control/signal"
+	"github.com/FusionSync/fusion-control/internal/control/store"
+	"github.com/FusionSync/fusion-control/pkg/sdk/controlv1"
+	"github.com/FusionSync/fusion-control/pkg/sdk/meshv1"
 )
 
-const ctxPrincipalKey = "harness.principal"
+const ctxPrincipalKey = "fusion.principal"
 
 // ReadinessChecker verifies backing infrastructure (DB + optional Redis).
 type ReadinessChecker func(ctx context.Context) error
@@ -47,7 +47,7 @@ type Deps struct {
 	DERPVerifyMode    string
 }
 
-// Server is the Gin-powered harness-control HTTP API server.
+// Server is the Gin-powered fusion-control HTTP API server.
 type Server struct {
 	deps     Deps
 	engine   *gin.Engine

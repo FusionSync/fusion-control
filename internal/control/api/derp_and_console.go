@@ -7,7 +7,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
-	"github.com/FusionSync/harness-control/pkg/sdk/controlv1"
+	"github.com/FusionSync/fusion-control/pkg/sdk/controlv1"
 )
 
 // handleDERPVerify implements the Tailscale derper --verify-client-url admission callback.
@@ -15,7 +15,7 @@ import (
 // Request:  POST /internal/derp/verify  {"NodePublic": "nodekey:<64-hex>", "Source": "1.2.3.4"}
 // Response: 200 OK                      {"Allow": true | false}
 //
-// Security invariant: strictly fail-closed. When HARNESS_CONTROL_DERP_VERIFY_ENABLED is false,
+// Security invariant: strictly fail-closed. When FUSION_CONTROL_DERP_VERIFY_ENABLED is false,
 // when the optional shared token does not match, or when the key is malformed / unknown /
 // belongs to an archived node, admission is denied.
 func (s *Server) handleDERPVerify(c *gin.Context) {

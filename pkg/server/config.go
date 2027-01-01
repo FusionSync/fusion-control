@@ -1,5 +1,5 @@
-// Package server exposes the public embeddable API for running harness-control
-// either as a standalone binary (cmd/harness-control) or embedded inside a higher-layer
+// Package server exposes the public embeddable API for running fusion-control
+// either as a standalone binary (cmd/fusion-control) or embedded inside a higher-layer
 // Go binary with custom capability modules, routes, migrations, i18n catalogs, and
 // console navigation entries.
 //
@@ -10,10 +10,10 @@ package server
 import (
 	"time"
 
-	"github.com/FusionSync/harness-control/internal/control/config"
+	"github.com/FusionSync/fusion-control/internal/control/config"
 )
 
-// Config configures an embedded or standalone harness-control server.
+// Config configures an embedded or standalone fusion-control server.
 type Config struct {
 	ListenAddr     string
 	PublicBaseURL  string
@@ -31,7 +31,7 @@ type ModulesConfig struct {
 	Compute ComputeModuleConfig
 }
 
-// ComputeModuleConfig configures the optional compute module (HARNESS_MODULE_COMPUTE=true).
+// ComputeModuleConfig configures the optional compute module (FUSION_MODULE_COMPUTE=true).
 type ComputeModuleConfig struct {
 	Enabled             bool
 	SupervisorTokenFile string
@@ -87,7 +87,7 @@ func DefaultConfig() Config {
 	return fromInternalConfig(config.Defaults())
 }
 
-// LoadConfig loads Config from defaults, optional HARNESS_CONTROL_CONFIG JSON file,
+// LoadConfig loads Config from defaults, optional FUSION_CONTROL_CONFIG JSON file,
 // and environment variables.
 func LoadConfig() (Config, error) {
 	c, err := config.Load()

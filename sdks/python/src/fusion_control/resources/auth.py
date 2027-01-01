@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from typing import Any
 
-from harness_control.models import AuthTokenResponse, OkResponse, SetupStatus, User
-from harness_control.resources._base import AsyncResource, SyncResource
+from fusion_control.models import AuthTokenResponse, OkResponse, SetupStatus, User
+from fusion_control.resources._base import AsyncResource, SyncResource
 
 
 def _setup_payload(username: str, password: str, display_name: str | None) -> dict[str, Any]:

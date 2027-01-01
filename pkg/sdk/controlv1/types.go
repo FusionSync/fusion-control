@@ -5,7 +5,7 @@ import (
 	"time"
 )
 
-// Canonical v1 clean connectivity REST routes served by harness-control.
+// Canonical v1 clean connectivity REST routes served by fusion-control.
 const (
 	RouteHealthz = "/healthz"
 	RouteReadyz  = "/readyz"
@@ -49,7 +49,7 @@ const (
 	// 7. Console Extension Navigation
 	RouteConsoleModules = "/v1/console/modules"
 
-	// 8. Optional Compute Module (enabled via HARNESS_MODULE_COMPUTE=true)
+	// 8. Optional Compute Module (enabled via FUSION_MODULE_COMPUTE=true)
 	RouteInstances       = "/v1/instances"
 	RouteInstance        = "/v1/instances/{id}"
 	RouteInstanceStart   = "/v1/instances/{id}/start"
@@ -181,7 +181,7 @@ type ConsoleModuleNav struct {
 }
 
 // -----------------------------------------------------------------------------
-// Optional Compute Module DTOs (requires HARNESS_MODULE_COMPUTE=true)
+// Optional Compute Module DTOs (requires FUSION_MODULE_COMPUTE=true)
 // -----------------------------------------------------------------------------
 
 // InstanceLimits holds pure technical resource limits for a compute instance.
@@ -267,9 +267,9 @@ const (
 )
 
 const (
-	HeaderWebhookID        = "X-Harness-Webhook-Id"
-	HeaderWebhookTimestamp = "X-Harness-Webhook-Timestamp"
-	HeaderWebhookSignature = "X-Harness-Webhook-Signature"
+	HeaderWebhookID        = "X-Fusion-Webhook-Id"
+	HeaderWebhookTimestamp = "X-Fusion-Webhook-Timestamp"
+	HeaderWebhookSignature = "X-Fusion-Webhook-Signature"
 )
 
 type WebhookEvent struct {

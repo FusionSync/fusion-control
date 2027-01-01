@@ -1,4 +1,4 @@
-import { HarnessAPIError } from './errors.js';
+import { FusionApiError } from './errors.js';
 import { AuthResource } from './resources/auth.js';
 import { ConnectionsResource } from './resources/connections.js';
 import { InstancesResource } from './resources/instances.js';
@@ -9,7 +9,7 @@ import { UsersResource } from './resources/users.js';
 import type {
   ConsoleModuleNav,
   FetchLike,
-  HarnessControlClientOptions,
+  FusionControlClientOptions,
   HealthStatus,
   RequestOptions,
   TokenProvider,
@@ -100,10 +100,10 @@ function mergeSignals(timeoutMs: number | undefined, userSignal?: AbortSignal): 
 }
 
 /**
- * Strongly typed HTTP client for the harness-control v2 REST API.
+ * Strongly typed HTTP client for the fusion-control v2 REST API.
  * Uses native Node.js 20+ fetch with zero runtime dependencies.
  */
-export class HarnessControlClient implements RequestExecutor {
+export class FusionControlClient implements RequestExecutor {
   readonly baseUrl: string;
   private tokenValue?: string;
   private readonly getTokenFn?: TokenProvider;
@@ -118,10 +118,10 @@ export class HarnessControlClient implements RequestExecutor {
   readonly relays: RelaysResource;
   readonly connections: ConnectionsResource;
   readonly policies: PoliciesResource;
-  /** Optional compute module APIs (requires HARNESS_MODULE_COMPUTE=true). */
+  /** Optional compute module APIs (requires FUSION_MODULE_COMPUTE=true). */
   readonly instances: InstancesResource;
 
-  constructor(options: HarnessControlClientOptions) {
+  constructor(options: FusionControlClientOptions) {
     const cleanedBase = options.baseUrl?.trim().replace(/\/+$/, '');
     if (!cleanedBase) {
       throw new Error('baseUrl must be a non-empty URL');
@@ -241,7 +241,7 @@ export class HarnessControlClient implements RequestExecutor {
             : typeof parsed === 'string' && parsed.trim()
               ? parsed.trim()
               : response.statusText || 'Request failed';
-        throw new HarnessAPIError(response.status, code, message, parsed);
+        throw new FusionApiError(response.status, code, message, parsed);
       }
 
       return parsed as T;

@@ -11,7 +11,7 @@ import type {
 
 /**
  * Optional Compute Module resource client (`/v1/instances` and `/v1/hosts`).
- * Available when harness-control runs with `HARNESS_MODULE_COMPUTE=true`.
+ * Available when fusion-control runs with `FUSION_MODULE_COMPUTE=true`.
  */
 export class InstancesResource {
   constructor(private readonly client: RequestExecutor) {}

@@ -1,6 +1,6 @@
 openapi: 3.1.0
 info:
-  title: harness-control API
+  title: fusion-control API
   version: 1.0.0
   description: >
     Layer 1 connectivity control plane API backed by a 5-table PostgreSQL 16 schema
@@ -56,7 +56,7 @@ paths:
           description: Not ready
   /internal/derp/verify:
     post:
-      summary: Optional Tailscale derper --verify-client-url admission callback (gated by HARNESS_CONTROL_DERP_VERIFY_ENABLED)
+      summary: Optional Tailscale derper --verify-client-url admission callback (gated by FUSION_CONTROL_DERP_VERIFY_ENABLED)
       security: []
       requestBody:
         required: true
@@ -421,7 +421,7 @@ paths:
                     items:
                       $ref: "#/components/schemas/ConsoleModuleNav"
 
-  # 8. Optional Compute Module (enabled via HARNESS_MODULE_COMPUTE=true)
+  # 8. Optional Compute Module (enabled via FUSION_MODULE_COMPUTE=true)
   /v1/instances:
     get:
       summary: List compute instances visible to caller (optional compute module)

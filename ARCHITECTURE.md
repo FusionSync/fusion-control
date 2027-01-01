@@ -1,14 +1,14 @@
-# harness-control Architecture
+# fusion-control Architecture
 
-> Umbrella vision, glossary, and cross-repo iron laws: [`WORLD.md`](../harness/WORLD.md).
+> Umbrella vision, glossary, and cross-repo iron laws: [`WORLD.md`](../fusion/WORLD.md).
 
 ## 1. Internal Layering and Package Boundaries
 
-`harness-control` is the **single master control program** with a pure connectivity core and a first-party optional `compute` module wired through the public `pkg/server` extension contract. Dependencies flow strictly downward.
+`fusion-control` is the **single master control program** with a pure connectivity core and a first-party optional `compute` module wired through the public `pkg/server` extension contract. Dependencies flow strictly downward.
 
 ```mermaid
 flowchart TB
-  CMD["cmd/harness-control<br/>Single master binary<br/>(wires compute when HARNESS_MODULE_COMPUTE=true)"]
+  CMD["cmd/fusion-control<br/>Single master binary<br/>(wires compute when FUSION_MODULE_COMPUTE=true)"]
   MOD["internal/modules/compute<br/>Optional first-party compute module"]
   PUB["pkg/server<br/>Public embeddable server & Module API"]
   SB["pkg/southbound/v1<br/>Versioned southbound executor contract"]
@@ -45,12 +45,12 @@ flowchart TB
 
 | Package | Responsibility |
 |---|---|
-| `cmd/harness-control` | Single master binary: loads `server.LoadConfig()`, constructs `server.New()`, registers `internal/modules/compute` when `HARNESS_MODULE_COMPUTE=true`, and runs `srv.Run()`. |
-| `pkg/server` | Public library API for running `harness-control` and registering in-process `Module`s (migrations, policy handler, routes, i18n, console nav, mesh hooks, signal publish, presence, node archive, distributed leases). |
+| `cmd/fusion-control` | Single master binary: loads `server.LoadConfig()`, constructs `server.New()`, registers `internal/modules/compute` when `FUSION_MODULE_COMPUTE=true`, and runs `srv.Run()`. |
+| `pkg/server` | Public library API for running `fusion-control` and registering in-process `Module`s (migrations, policy handler, routes, i18n, console nav, mesh hooks, signal publish, presence, node archive, distributed leases). |
 | `pkg/southbound/v1` | Versioned southbound executor contract (`Ensure`, `Get`, `Drain`, `Revoke`, `Control`, `Capacity`, `ProxyBase`) using domain-agnostic mount kinds (`app-home`, `workspace`, `cache`, `shared`). |
 | `pkg/sdk/controlv1` | Northbound REST DTOs, route constants, Go HTTP client (core + optional compute methods), and HMAC webhook verifier. |
 | `pkg/sdk/meshv1` | DeviceNet wire protocol DTOs and HTTP client (`/v1/mesh/devicenet/*` and `/client/devicenet/*`). |
-| `internal/modules/compute` | Optional built-in compute module (`HARNESS_MODULE_COMPUTE=true`): `instances` goose migrations, `compute` policy domain + `DomainHandler`, `HostRegistry`, `ProviderRegistry`, `SupervisorSlotProvider` (driving `pkg/southbound/v1`), Redis/memory leases + CAS `lease_epoch`, Click-to-Wake (`WakeHook` + `OnNodeReady`), and HTTP/WS data-plane proxy. |
+| `internal/modules/compute` | Optional built-in compute module (`FUSION_MODULE_COMPUTE=true`): `instances` goose migrations, `compute` policy domain + `DomainHandler`, `HostRegistry`, `ProviderRegistry`, `SupervisorSlotProvider` (driving `pkg/southbound/v1`), Redis/memory leases + CAS `lease_epoch`, Click-to-Wake (`WakeHook` + `OnNodeReady`), and HTTP/WS data-plane proxy. |
 | `internal/control/api` | Gin HTTP server, bearer JWT auth & admin guards, localized error mapping, `/internal/derp/verify`, `/v1/console/modules`. |
 | `internal/control/console` | `go:embed` Mantine v7 `/console` SPA with core pages, conditional Instances/Hosts pages driven by `/v1/console/modules`, and `/console/ext/<module>/*` dispatch. |
 | `internal/control/mesh` | Ed25519 challenge/proof verification, deterministic `device_net_id` derivation, soft-archive node lifecycle, signal dispatch, `connection_records` audit, and DERP client key verification. |
@@ -71,7 +71,7 @@ flowchart TB
 4. **`connection_records`**: append-only range-partitioned table (`PARTITION BY RANGE (started_at)` with `connection_records_default`), zero foreign keys, `path_kind IN ('lan', 'p2p', 'turn', 'derp', 'relay')`.
 5. **`policy_rules`**: source-prioritized ACL (`admin=100`, `external=50`, `owner=10`), 7-column unique key `(source, domain, subject_type, subject_id, resource_type, resource_id, action)`, open `domain`/`resource_type`/`action` strings.
 
-### Optional Compute Module Schema (`HARNESS_MODULE_COMPUTE=true` — Isolated Table)
+### Optional Compute Module Schema (`FUSION_MODULE_COMPUTE=true` — Isolated Table)
 
 6. **`instances`** (migrated via `goose_db_version_compute` only when compute is enabled):
    - **Zero foreign keys**: `node_id` is nullable with a partial unique index (`WHERE node_id IS NOT NULL`), auto-backfilled by `OnNodeRegister` when an in-slot node enrolls.
@@ -93,7 +93,7 @@ flowchart TB
 sequenceDiagram
   autonumber
   participant Dev as DeviceNet Endpoint
-  participant API as harness-control API
+  participant API as fusion-control API
   participant Mesh as mesh.Service
   participant DB as PostgreSQL (nodes)
   participant Redis as Redis (presence)
@@ -117,13 +117,13 @@ sequenceDiagram
   API-->>Dev: 200 { ok: true }
 ```
 
-### 3.2 Compute Instance Create & Southbound Slot Start (`HARNESS_MODULE_COMPUTE=true`)
+### 3.2 Compute Instance Create & Southbound Slot Start (`FUSION_MODULE_COMPUTE=true`)
 
 ```mermaid
 sequenceDiagram
   autonumber
   participant User as Client / Console / SDK
-  participant API as harness-control (/v1/instances)
+  participant API as fusion-control (/v1/instances)
   participant Comp as compute.Service
   participant Redis as Redis (lease)
   participant DB as PostgreSQL (instances)
@@ -208,7 +208,7 @@ sequenceDiagram
   participant Pol as policy.Engine
   participant Handler as Registered DomainHandler
   participant Signer as Ed25519 TicketSigner
-  participant PEP as Remote Node PEP (e.g. harness-mesh)
+  participant PEP as Remote Node PEP (e.g. L2 application plugins)
 
   Client->>Pol: POST /v1/policy/ticket { nodeId, domain, sessionId, ttlSeconds }
   Pol->>Handler: Evaluate(ctx, req, next=coreACL)
@@ -221,9 +221,9 @@ sequenceDiagram
 
 ## 4. Relationships
 
-- **Depends on**: Nothing in the Harness repository matrix. External runtime dependencies are PostgreSQL 16 (or SQLite for local dev/tests), optional Redis 7, and optional Tailscale `derper`.
+- **Depends on**: Nothing in the Fusion repository matrix. External runtime dependencies are PostgreSQL 16 (or SQLite for local dev/tests), optional Redis 7, and optional Tailscale `derper`.
 - **Connectivity Peer**: [`devicenet`](../devicenet) implements the endpoint side of `/v1/mesh/devicenet/*` and connects directly to `derper` relays listed in `relay_endpoints`.
 - **Depended on by**:
-  - [`harness-mesh`](../harness-mesh) (L2): consumes REST APIs via `@harness-control/sdk`, registers the `dsh` capability domain dynamically via `POST /v1/policy/capabilities`, and verifies offline tickets from `POST /v1/policy/ticket`.
-  - [`harness-sandbox`](../harness-sandbox) (Execution): imports `github.com/FusionSync/harness-control/pkg/southbound/v1` so `harness-supervisor` implements the southbound executor API driven by `harness-control`'s optional compute module (`HARNESS_MODULE_COMPUTE=true`).
-  - Upstream platforms: consume `@harness-control/sdk`, `harness-control-sdk`, or `pkg/sdk/controlv1`.
+  - [`L2 application plugins`](../fusion/RELATIONSHIPS.md) (L2): consumes REST APIs via `@fusionsync/control-sdk`, registers the `dsh` capability domain dynamically via `POST /v1/policy/capabilities`, and verifies offline tickets from `POST /v1/policy/ticket`.
+  - [`fusion-supervisor`](../fusion-supervisor) (Execution): imports `github.com/FusionSync/fusion-control/pkg/southbound/v1` so `fusion-supervisor` implements the southbound executor API driven by `fusion-control`'s optional compute module (`FUSION_MODULE_COMPUTE=true`).
+  - Upstream platforms: consume `@fusionsync/control-sdk`, `fusion-control-sdk`, or `pkg/sdk/controlv1`.

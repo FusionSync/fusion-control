@@ -7,7 +7,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/FusionSync/harness-control/internal/pkg/clock"
+	"github.com/FusionSync/fusion-control/internal/pkg/clock"
 )
 
 // ErrLockHeld is returned when a named lock is currently held by another caller.

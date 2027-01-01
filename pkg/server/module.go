@@ -12,8 +12,8 @@ import (
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 
-	"github.com/FusionSync/harness-control/internal/control/auth"
-	"github.com/FusionSync/harness-control/pkg/sdk/controlv1"
+	"github.com/FusionSync/fusion-control/internal/control/auth"
+	"github.com/FusionSync/fusion-control/pkg/sdk/controlv1"
 )
 
 // ConsoleNavEntry is a sidebar navigation entry surfaced by GET /v1/console/modules.
@@ -21,7 +21,7 @@ type ConsoleNavEntry = controlv1.ConsoleModuleNav
 
 // MigrationSpec supplies dialect-specific goose SQL migration filesystems for an embedded module.
 // Each module gets an isolated goose version table (defaulting to "goose_db_version_<module>")
-// so migration numbers never collide with harness-control's core migrations.
+// so migration numbers never collide with fusion-control's core migrations.
 type MigrationSpec struct {
 	Postgres  fs.FS
 	SQLite    fs.FS
@@ -138,7 +138,7 @@ type RouteContext struct {
 	ReleaseLease func(ctx context.Context, key, owner string, epoch int64) error
 }
 
-// Module declares an in-process extension registered into an embedded harness-control Server.
+// Module declares an in-process extension registered into an embedded fusion-control Server.
 type Module struct {
 	// Name uniquely identifies the module (used for /console/ext/<Name>/* and default migration table).
 	Name string

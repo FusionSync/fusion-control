@@ -5,11 +5,11 @@
 
 ## Context
 
-Before splitting the Harness matrix into three layers, the control plane database included a sixth `instances` table for cloud-host slot scheduling. Keeping compute lifecycle tables in Layer 1 violated strict one-way layering (`L3 -> L2 -> L1`) and forced connectivity-only deployments to carry unrelated compute concepts, endpoints, and UI pages.
+Before splitting the Fusion matrix into three layers, the control plane database included a sixth `instances` table for cloud-host slot scheduling. Keeping compute lifecycle tables in Layer 1 violated strict one-way layering (`L3 -> L2 -> L1`) and forced connectivity-only deployments to carry unrelated compute concepts, endpoints, and UI pages.
 
 ## Decision
 
-`harness-control` owns exactly **five core tables**:
+`fusion-control` owns exactly **five core tables**:
 
 1. **`users`** — local and external shadow identities (`BaseModel`).
 2. **`nodes`** — cryptographic DeviceNet endpoints keyed by `device_net_id = derive(public_key)` (`BaseModel`). Nodes are **never hard-deleted**; retirement sets `status = 'archived'` to preserve audit referential integrity and prevent key reuse.

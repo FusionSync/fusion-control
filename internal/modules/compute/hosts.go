@@ -6,11 +6,11 @@ import (
 	"sync"
 	"time"
 
-	"github.com/FusionSync/harness-control/internal/pkg/clock"
-	southboundv1 "github.com/FusionSync/harness-control/pkg/southbound/v1"
+	"github.com/FusionSync/fusion-control/internal/pkg/clock"
+	southboundv1 "github.com/FusionSync/fusion-control/pkg/southbound/v1"
 )
 
-// HostNode represents one connected slot executor host (e.g. running harness-supervisor).
+// HostNode represents one connected slot executor host (e.g. running fusion-supervisor).
 type HostNode struct {
 	HostID        string                `json:"hostId"`
 	BaseURL       string                `json:"baseUrl"`

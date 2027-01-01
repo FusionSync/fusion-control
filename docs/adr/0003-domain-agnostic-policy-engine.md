@@ -5,7 +5,7 @@
 
 ## Context
 
-Connectivity peers need fine-grained authorization not only for mesh transport (`mesh:connect`), but also for higher-layer capabilities (remote files, terminals, notebooks, compute lifecycle, MCP gateways). Hardcoding application capability lists or domain rules inside `harness-control` would couple Layer 1 to every Layer 2 and Layer 3 product.
+Connectivity peers need fine-grained authorization not only for mesh transport (`mesh:connect`), but also for higher-layer capabilities (remote files, terminals, notebooks, compute lifecycle, MCP gateways). Hardcoding application capability lists or domain rules inside `fusion-control` would couple Layer 1 to every Layer 2 and Layer 3 product.
 
 ## Decision
 
@@ -22,6 +22,6 @@ Connectivity peers need fine-grained authorization not only for mesh transport (
 
 ## Consequences
 
-- **Positive**: Any L2 or L3 application can introduce custom actions, rule validation, and ticket claims without modifying `harness-control`.
+- **Positive**: Any L2 or L3 application can introduce custom actions, rule validation, and ticket claims without modifying `fusion-control`.
 - **Positive**: PEPs remain fail-closed and low-latency even during brief control-plane outages.
 - **Trade-off**: Callers requesting tickets must always pass an explicit `domain` field.

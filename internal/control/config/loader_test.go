@@ -24,13 +24,13 @@ func TestDefaultsAndValidate(t *testing.T) {
 func TestLoadFromDERPVerifySettings(t *testing.T) {
 	cfg, err := LoadFrom(func(k string) (string, bool) {
 		switch k {
-		case "HARNESS_CONTROL_DERP_VERIFY_ENABLED":
+		case "FUSION_CONTROL_DERP_VERIFY_ENABLED":
 			return "true", true
-		case "HARNESS_CONTROL_DERP_VERIFY_TOKEN":
+		case "FUSION_CONTROL_DERP_VERIFY_TOKEN":
 			return "internal-secret", true
-		case "HARNESS_CONTROL_DERP_VERIFY_MODE":
+		case "FUSION_CONTROL_DERP_VERIFY_MODE":
 			return "extra_only", true
-		case "HARNESS_CONTROL_DERP_URLS":
+		case "FUSION_CONTROL_DERP_URLS":
 			return "http://10.0.0.5/derp,https://relay.example.com/derp", true
 		}
 		return "", false
@@ -52,34 +52,34 @@ func TestLoadFromDERPVerifySettings(t *testing.T) {
 	}
 
 	_, err = LoadFrom(func(k string) (string, bool) {
-		if k == "HARNESS_CONTROL_DERP_VERIFY_ENABLED" {
+		if k == "FUSION_CONTROL_DERP_VERIFY_ENABLED" {
 			return "not-a-bool", true
 		}
 		return "", false
 	})
 	if err == nil {
-		t.Fatal("expected error for invalid HARNESS_CONTROL_DERP_VERIFY_ENABLED")
+		t.Fatal("expected error for invalid FUSION_CONTROL_DERP_VERIFY_ENABLED")
 	}
 
 	_, err = LoadFrom(func(k string) (string, bool) {
-		if k == "HARNESS_CONTROL_DERP_VERIFY_MODE" {
+		if k == "FUSION_CONTROL_DERP_VERIFY_MODE" {
 			return "unknown_mode", true
 		}
 		return "", false
 	})
 	if err == nil {
-		t.Fatal("expected error for invalid HARNESS_CONTROL_DERP_VERIFY_MODE")
+		t.Fatal("expected error for invalid FUSION_CONTROL_DERP_VERIFY_MODE")
 	}
 }
 
 func TestLoadFromEnvOverrides(t *testing.T) {
 	env := map[string]string{
-		"HARNESS_CONTROL_LISTEN_ADDR":     "127.0.0.1:9090",
-		"HARNESS_CONTROL_PUBLIC_BASE_URL": "https://ctl.example.com/",
-		"DATABASE_URL":                    "postgres://u:p@127.0.0.1:5432/harness?sslmode=disable",
+		"FUSION_CONTROL_LISTEN_ADDR":     "127.0.0.1:9090",
+		"FUSION_CONTROL_PUBLIC_BASE_URL": "https://ctl.example.com/",
+		"DATABASE_URL":                    "postgres://u:p@127.0.0.1:5432/fusion?sslmode=disable",
 		"REDIS_URL":                       "redis://127.0.0.1:6379/1",
-		"HARNESS_CONTROL_JWT_TTL":         "2h",
-		"HARNESS_CONTROL_COMPAT_PREFIXES": "/client,/legacy",
+		"FUSION_CONTROL_JWT_TTL":         "2h",
+		"FUSION_CONTROL_COMPAT_PREFIXES": "/client,/legacy",
 	}
 	cfg, err := LoadFrom(func(k string) (string, bool) {
 		v, ok := env[k]

@@ -21,9 +21,9 @@ jobs:
       postgres:
         image: postgres:16-alpine
         env:
-          POSTGRES_DB: harness_test
-          POSTGRES_USER: harness
-          POSTGRES_PASSWORD: harness_test_password
+          POSTGRES_DB: fusion_test
+          POSTGRES_USER: fusion
+          POSTGRES_PASSWORD: fusion_test_password
         ports:
           - 5432:5432
         options: >-
@@ -82,7 +82,7 @@ jobs:
 
       - name: Run real PostgreSQL 16 + Redis 7 integration tests with race detector
         env:
-          TEST_POSTGRES_DSN: postgres://harness:harness_test_password@127.0.0.1:5432/harness_test?sslmode=disable
+          TEST_POSTGRES_DSN: postgres://fusion:fusion_test_password@127.0.0.1:5432/fusion_test?sslmode=disable
           TEST_REDIS_URL: redis://127.0.0.1:6379/0
         run: go test -v -race -count=1 ./internal/control/store/... ./internal/control/lease/... ./internal/control/api/...
 
@@ -109,12 +109,12 @@ jobs:
         with:
           node-version: '22'
 
-      - name: Build temporary harness-control binary for live SDK E2E
-        run: CGO_ENABLED=0 go build -o /tmp/harness-control ./cmd/harness-control
+      - name: Build temporary fusion-control binary for live SDK E2E
+        run: CGO_ENABLED=0 go build -o /tmp/fusion-control ./cmd/fusion-control
 
       - name: Install and test Python SDK (sync + async + live E2E)
         env:
-          HARNESS_CONTROL_BIN: /tmp/harness-control
+          FUSION_CONTROL_BIN: /tmp/fusion-control
         run: |
           python -m pip install --upgrade pip
           python -m pip install -e "sdks/python[dev]"
@@ -123,7 +123,15 @@ jobs:
       - name: Typecheck, build, and test Node.js SDK (unit + live E2E)
         working-directory: sdks/node
         env:
-          HARNESS_CONTROL_BIN: /tmp/harness-control
+          FUSION_CONTROL_BIN: /tmp/fusion-control
+        run: |
+          npm ci --no-audit --no-fund
+          npm run typecheck
+          npm run build
+          npm test
+
+      - name: Typecheck, build, and test generic Gatekeeper PEP library
+        working-directory: sdks/gatekeeper
         run: |
           npm ci --no-audit --no-fund
           npm run typecheck
@@ -132,7 +140,7 @@ jobs:
 
       - name: Clean up temporary binary and ensure clean working tree
         run: |
-          rm -f /tmp/harness-control
+          rm -f /tmp/fusion-control
           test -z "$(git status --short)"
 
   oss-hygiene:

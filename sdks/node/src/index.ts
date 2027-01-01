@@ -1,5 +1,5 @@
-export { HarnessControlClient } from './client.js';
-export { HarnessAPIError, isHarnessAPIError } from './errors.js';
+export { FusionControlClient } from './client.js';
+export { FusionApiError, isFusionApiError } from './errors.js';
 export { AuthResource } from './resources/auth.js';
 export { ConnectionsResource } from './resources/connections.js';
 export { InstancesResource } from './resources/instances.js';
@@ -20,7 +20,7 @@ export type {
   CreateUserRequest,
   ExchangePairingRequest,
   FetchLike,
-  HarnessControlClientOptions,
+  FusionControlClientOptions,
   HealthStatus,
   HostCapacity,
   HostNode,

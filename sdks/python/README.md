@@ -1,15 +1,15 @@
-# harness-control-sdk (Python)
+# fusion-control-sdk (Python)
 
-Strongly typed synchronous and asynchronous Python SDK for the **`harness-control`** connectivity control plane API.
+Strongly typed synchronous and asynchronous Python SDK for the **`fusion-control`** connectivity control plane API.
 
 Built on [`httpx`](https://www.python-httpx.org/) and [`pydantic` v2](https://docs.pydantic.dev/), the SDK fits naturally into FastAPI, Django, CLI tools, and async background workers.
 
 ## Features
 
-- **Sync & Async Clients**: `HarnessClient` and `AsyncHarnessClient` with context manager support (`with` / `async with`) and optional custom `httpx.Client` / `httpx.AsyncClient` injection.
-- **Complete L1 API Parity**: 1:1 coverage with `harness-control` Gin routes and `api/openapi/control-v1.yaml` (`auth`, `users`, `nodes`, `relays`, `connections`, `policies`, and `list_console_modules`).
+- **Sync & Async Clients**: `FusionClient` and `AsyncFusionClient` with context manager support (`with` / `async with`) and optional custom `httpx.Client` / `httpx.AsyncClient` injection.
+- **Complete L1 API Parity**: 1:1 coverage with `fusion-control` Gin routes and `api/openapi/control-v1.yaml` (`auth`, `users`, `nodes`, `relays`, `connections`, `policies`, and `list_console_modules`).
 - **Pydantic v2 Models**: Full type annotations (`py.typed`), camelCase wire aliases, and snake_case Python attributes.
-- **Typed Error Hierarchy**: `HarnessAPIError` plus status-mapped subclasses (`ValidationError`, `AuthenticationError`, `PermissionDeniedError`, `NotFoundError`, `ConflictError`).
+- **Typed Error Hierarchy**: `FusionApiError` plus status-mapped subclasses (`ValidationError`, `AuthenticationError`, `PermissionDeniedError`, `NotFoundError`, `ConflictError`).
 - **First-Class Localization**: Configurable default `accept_language` (`en-US` / `zh-CN`) with per-call overrides.
 
 ## Installation
@@ -23,9 +23,9 @@ pip install -e "sdks/python[dev]"
 ## Quick Start (Synchronous)
 
 ```python
-from harness_control import HarnessClient, PolicyCapability
+from fusion_control import FusionClient, PolicyCapability
 
-with HarnessClient("http://127.0.0.1:8080", accept_language="en-US") as client:
+with FusionClient("http://127.0.0.1:8080", accept_language="en-US") as client:
     status = client.auth.setup_status()
     if not status.initialized:
         session = client.auth.setup("admin", "ChangeMe123!", display_name="Platform Admin")
@@ -68,11 +68,11 @@ with HarnessClient("http://127.0.0.1:8080", accept_language="en-US") as client:
 
 ```python
 import asyncio
-from harness_control import AsyncHarnessClient, NotFoundError
+from fusion_control import AsyncFusionClient, NotFoundError
 
 
 async def main() -> None:
-    async with AsyncHarnessClient("http://127.0.0.1:8080") as client:
+    async with AsyncFusionClient("http://127.0.0.1:8080") as client:
         session = await client.auth.login("admin", "ChangeMe123!")
         client.set_token(session.token)
 
@@ -105,6 +105,6 @@ asyncio.run(main())
 # Unit tests (no running server required)
 pytest sdks/python/tests/test_unit.py
 
-# Full suite including live E2E against a compiled harness-control binary
-HARNESS_CONTROL_BIN=/path/to/harness-control pytest sdks/python/tests
+# Full suite including live E2E against a compiled fusion-control binary
+FUSION_CONTROL_BIN=/path/to/fusion-control pytest sdks/python/tests
 ```

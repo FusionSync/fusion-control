@@ -1,7 +1,7 @@
 {
-  "name": "@harness-control/sdk",
+  "name": "@fusionsync/control-sdk",
   "version": "1.0.0",
-  "description": "Strongly typed, zero-dependency TypeScript/Node.js SDK for the harness-control connectivity control plane API.",
+  "description": "Strongly typed, zero-dependency TypeScript/Node.js SDK for the fusion-control connectivity control plane API.",
   "type": "module",
   "license": "Apache-2.0",
   "author": "Ryan Carter <fusyn.top@gmail.com>",
@@ -36,7 +36,7 @@
     "test:e2e": "node --test test/live-e2e.test.mjs"
   },
   "keywords": [
-    "harness-control",
+    "fusion-control",
     "devicenet",
     "derp",
     "sdk",

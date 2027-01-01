@@ -15,7 +15,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/FusionSync/harness-control/pkg/server"
+	"github.com/FusionSync/fusion-control/pkg/server"
 )
 
 func doReq(t *testing.T, method, url, token, lang string, body any) (int, map[string]any, string) {

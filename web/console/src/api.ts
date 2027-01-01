@@ -29,7 +29,7 @@ import type {
   UserView,
 } from './types';
 
-const TOKEN_STORAGE_KEY = 'harness_console_token';
+const TOKEN_STORAGE_KEY = 'fusion_console_token';
 
 export class ApiError extends Error {
   status: number;
@@ -423,7 +423,7 @@ export const api = {
     return res.modules ?? [];
   },
 
-  // 8. Optional Compute Module (enabled via HARNESS_MODULE_COMPUTE=true)
+  // 8. Optional Compute Module (enabled via FUSION_MODULE_COMPUTE=true)
   async listInstances(filter?: {
     owner_id?: string;
     phase?: string;

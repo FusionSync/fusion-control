@@ -13,7 +13,7 @@ import (
 
 	"github.com/redis/go-redis/v9"
 
-	"github.com/FusionSync/harness-control/internal/pkg/clock"
+	"github.com/FusionSync/fusion-control/internal/pkg/clock"
 )
 
 // PresenceState holds live runtime presence metadata cached in Redis or memory.
@@ -134,7 +134,7 @@ func NewRedisManager(cfg RedisConfig) (*RedisManager, error) {
 
 	prefix := strings.TrimRight(strings.TrimSpace(cfg.KeyPrefix), ":")
 	if prefix == "" {
-		prefix = "harness"
+		prefix = "fusion"
 	}
 	clk := cfg.Clock
 	if clk == nil {

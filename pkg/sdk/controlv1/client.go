@@ -2,8 +2,8 @@ package controlv1
 
 import "context"
 
-// Client is the northbound control-plane client contract of harness-control.
-// Instance and Host methods require the optional compute module (HARNESS_MODULE_COMPUTE=true).
+// Client is the northbound control-plane client contract of fusion-control.
+// Instance and Host methods require the optional compute module (FUSION_MODULE_COMPUTE=true).
 type Client interface {
 	Setup(ctx context.Context, username, password, displayName string) (AuthTokenResponse, error)
 	Login(ctx context.Context, username, password string) (AuthTokenResponse, error)
@@ -13,7 +13,7 @@ type Client interface {
 	ListRelays(ctx context.Context) ([]RelayView, error)
 	ListConsoleModules(ctx context.Context) ([]ConsoleModuleNav, error)
 
-	// Optional compute module APIs (HARNESS_MODULE_COMPUTE=true)
+	// Optional compute module APIs (FUSION_MODULE_COMPUTE=true)
 	ListInstances(ctx context.Context) ([]InstanceView, error)
 	CreateInstance(ctx context.Context, req CreateInstanceRequest) (InstanceView, error)
 	GetInstance(ctx context.Context, instanceID string) (InstanceView, error)

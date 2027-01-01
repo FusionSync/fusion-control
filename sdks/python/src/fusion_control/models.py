@@ -1,4 +1,4 @@
-"""Strongly typed Pydantic v2 models matching the harness-control v2 API contract."""
+"""Strongly typed Pydantic v2 models matching the fusion-control v2 API contract."""
 
 from __future__ import annotations
 
@@ -19,7 +19,7 @@ PolicyResourceType = str
 PolicyEffect = Literal["allow", "deny"]
 
 
-class HarnessModel(BaseModel):
+class FusionModel(BaseModel):
     """Base Pydantic model with camelCase alias support and forward-compatible extra fields."""
 
     model_config = ConfigDict(
@@ -28,13 +28,13 @@ class HarnessModel(BaseModel):
     )
 
 
-class HealthStatus(HarnessModel):
+class HealthStatus(FusionModel):
     """Response from GET /healthz or GET /readyz."""
 
     status: str
 
 
-class OkResponse(HarnessModel):
+class OkResponse(FusionModel):
     """Generic acknowledgement response returned by mutating endpoints."""
 
     ok: bool
@@ -45,13 +45,13 @@ class OkResponse(HarnessModel):
 # ---------------------------------------------------------------------------
 
 
-class SetupStatus(HarnessModel):
+class SetupStatus(FusionModel):
     """Response from GET /v1/auth/setup-status."""
 
     initialized: bool
 
 
-class User(HarnessModel):
+class User(FusionModel):
     """Platform identity returned by /v1/auth/* and /v1/users/*."""
 
     id: str
@@ -73,7 +73,7 @@ class User(HarnessModel):
         return {} if value is None else value
 
 
-class AuthTokenResponse(HarnessModel):
+class AuthTokenResponse(FusionModel):
     """Response from POST /v1/auth/setup and POST /v1/auth/login."""
 
     token: str
@@ -86,14 +86,14 @@ class AuthTokenResponse(HarnessModel):
 # ---------------------------------------------------------------------------
 
 
-class PairingCode(HarnessModel):
+class PairingCode(FusionModel):
     """One-time pairing code returned by POST /v1/pair/start."""
 
     code: str
     expires_at: datetime = Field(alias="expiresAt")
 
 
-class PairExchangeResponse(HarnessModel):
+class PairExchangeResponse(FusionModel):
     """Signed node JWT bundle returned by POST /v1/pair/exchange."""
 
     token: str
@@ -103,7 +103,7 @@ class PairExchangeResponse(HarnessModel):
     expires_at: datetime = Field(alias="expiresAt")
 
 
-class Node(HarnessModel):
+class Node(FusionModel):
     """Cryptographic DeviceNet node combined with live presence metadata."""
 
     id: str
@@ -137,7 +137,7 @@ class Node(HarnessModel):
 # ---------------------------------------------------------------------------
 
 
-class RelayAuthConfig(HarnessModel):
+class RelayAuthConfig(FusionModel):
     """Secret credentials encrypted at rest into relay_endpoints.auth_config."""
 
     shared_secret: str | None = Field(default=None, alias="sharedSecret")
@@ -145,7 +145,7 @@ class RelayAuthConfig(HarnessModel):
     credential: str | None = None
 
 
-class RelayEndpoint(HarnessModel):
+class RelayEndpoint(FusionModel):
     """DERP, STUN, or TURN relay endpoint returned by /v1/relays."""
 
     id: str
@@ -171,7 +171,7 @@ class RelayEndpoint(HarnessModel):
 # ---------------------------------------------------------------------------
 
 
-class ConnectionRecord(HarnessModel):
+class ConnectionRecord(FusionModel):
     """Append-only connection audit fact row returned by /v1/connections."""
 
     id: str
@@ -190,7 +190,7 @@ class ConnectionRecord(HarnessModel):
     ended_at: datetime | None = Field(default=None, alias="endedAt")
 
 
-class ConnectionList(HarnessModel):
+class ConnectionList(FusionModel):
     """Paginated response from GET /v1/connections."""
 
     connections: list[ConnectionRecord] = Field(default_factory=list)
@@ -207,7 +207,7 @@ class ConnectionList(HarnessModel):
 # ---------------------------------------------------------------------------
 
 
-class PolicyRule(HarnessModel):
+class PolicyRule(FusionModel):
     """Source-prioritized ACL rule returned by /v1/policies."""
 
     id: str
@@ -233,7 +233,7 @@ class PolicyRule(HarnessModel):
         return {} if value is None else value
 
 
-class PolicyCapability(HarnessModel):
+class PolicyCapability(FusionModel):
     """Single action definition registered under a policy domain."""
 
     action: str
@@ -247,7 +247,7 @@ class PolicyCapability(HarnessModel):
         return [] if value is None else value
 
 
-class DomainCapabilities(HarnessModel):
+class DomainCapabilities(FusionModel):
     """Registered permission domain and its capability dictionary."""
 
     domain: str
@@ -260,7 +260,7 @@ class DomainCapabilities(HarnessModel):
         return [] if value is None else value
 
 
-class PolicyConditions(HarnessModel):
+class PolicyConditions(FusionModel):
     """Structured constraints resolved inside a signed policy ticket."""
 
     paths: list[str] = Field(default_factory=list)
@@ -274,7 +274,7 @@ class PolicyConditions(HarnessModel):
         return [] if value is None else value
 
 
-class PolicyTicketActionRule(HarnessModel):
+class PolicyTicketActionRule(FusionModel):
     """Resolved per-action authorization entry inside a signed policy ticket."""
 
     action: str
@@ -283,7 +283,7 @@ class PolicyTicketActionRule(HarnessModel):
     conditions: PolicyConditions = Field(default_factory=PolicyConditions)
 
 
-class PolicyTicketClaims(HarnessModel):
+class PolicyTicketClaims(FusionModel):
     """Ed25519 JWT payload returned alongside a signed policy ticket."""
 
     domain: str
@@ -307,7 +307,7 @@ class PolicyTicketClaims(HarnessModel):
         return [] if value is None else value
 
 
-class PolicyTicket(HarnessModel):
+class PolicyTicket(FusionModel):
     """Response from POST /v1/policy/ticket."""
 
     ticket: str
@@ -320,7 +320,7 @@ class PolicyTicket(HarnessModel):
 # ---------------------------------------------------------------------------
 
 
-class ConsoleModuleNav(HarnessModel):
+class ConsoleModuleNav(FusionModel):
     """Console navigation entry registered by an embedded module."""
 
     id: str
@@ -334,7 +334,7 @@ class ConsoleModuleNav(HarnessModel):
 
 
 # ---------------------------------------------------------------------------
-# 8. Optional Compute Module APIs (requires HARNESS_MODULE_COMPUTE=true)
+# 8. Optional Compute Module APIs (requires FUSION_MODULE_COMPUTE=true)
 # ---------------------------------------------------------------------------
 
 InstanceProvider = Literal["supervisor_slot", "k8s_container", "cloud_vm"]
@@ -342,7 +342,7 @@ InstanceDesiredState = Literal["running", "stopped"]
 InstancePhase = Literal["pending", "running", "suspended", "stopped", "error"]
 
 
-class InstanceLimits(HarnessModel):
+class InstanceLimits(FusionModel):
     """Technical resource limits for a compute instance."""
 
     cpu_milli: int = 1000
@@ -350,7 +350,7 @@ class InstanceLimits(HarnessModel):
     pids: int = 256
 
 
-class InstanceMount(HarnessModel):
+class InstanceMount(FusionModel):
     """Domain-agnostic storage mount binding for a compute instance."""
 
     name: str
@@ -359,7 +359,7 @@ class InstanceMount(HarnessModel):
     read_only: bool = False
 
 
-class InstanceSpec(HarnessModel):
+class InstanceSpec(FusionModel):
     """Specification stored in instances.spec (compute module)."""
 
     limits: InstanceLimits = Field(default_factory=InstanceLimits)
@@ -372,7 +372,7 @@ class InstanceSpec(HarnessModel):
         return [] if value is None else value
 
 
-class Instance(HarnessModel):
+class Instance(FusionModel):
     """Compute instance returned by /v1/instances (optional compute module)."""
 
     id: str
@@ -395,7 +395,7 @@ class Instance(HarnessModel):
         return {} if value is None else value
 
 
-class HostCapacity(HarnessModel):
+class HostCapacity(FusionModel):
     """Southbound executor slot capacity reported on /v1/hosts (compute module)."""
 
     slots_total: int = Field(default=0, alias="slotsTotal")
@@ -407,7 +407,7 @@ class HostCapacity(HarnessModel):
     memory_available_bytes: int = Field(default=0, alias="memoryAvailableBytes")
 
 
-class HostNode(HarnessModel):
+class HostNode(FusionModel):
     """Connected compute executor host returned by /v1/hosts (compute module)."""
 
     host_id: str = Field(alias="hostId")

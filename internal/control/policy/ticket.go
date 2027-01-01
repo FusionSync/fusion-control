@@ -14,8 +14,8 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
 
-	"github.com/FusionSync/harness-control/internal/control/store"
-	"github.com/FusionSync/harness-control/internal/pkg/clock"
+	"github.com/FusionSync/fusion-control/internal/control/store"
+	"github.com/FusionSync/fusion-control/internal/pkg/clock"
 )
 
 // TicketActionRule summarizes the resolved decision for one action inside a signed policy ticket.

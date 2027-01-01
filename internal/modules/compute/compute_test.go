@@ -22,9 +22,9 @@ import (
 	"github.com/gorilla/websocket"
 	_ "github.com/jackc/pgx/v5/stdlib"
 
-	"github.com/FusionSync/harness-control/internal/modules/compute"
-	"github.com/FusionSync/harness-control/pkg/server"
-	southboundv1 "github.com/FusionSync/harness-control/pkg/southbound/v1"
+	"github.com/FusionSync/fusion-control/internal/modules/compute"
+	"github.com/FusionSync/fusion-control/pkg/server"
+	southboundv1 "github.com/FusionSync/fusion-control/pkg/southbound/v1"
 )
 
 func doReq(t *testing.T, method, url, token, lang string, body any) (int, map[string]any, string) {

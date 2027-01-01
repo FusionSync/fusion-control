@@ -20,7 +20,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/gorilla/websocket"
 
-	"github.com/FusionSync/harness-control/pkg/server"
+	"github.com/FusionSync/fusion-control/pkg/server"
 )
 
 func doJSON(t *testing.T, method, url, token, lang string, body any) (int, map[string]any) {

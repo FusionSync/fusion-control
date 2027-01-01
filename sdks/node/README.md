@@ -1,16 +1,16 @@
-# @harness-control/sdk (Node.js / TypeScript)
+# @fusionsync/control-sdk (Node.js / TypeScript)
 
-Strongly typed, zero-dependency TypeScript/Node.js SDK for the **`harness-control`** connectivity control plane API.
+Strongly typed, zero-dependency TypeScript/Node.js SDK for the **`fusion-control`** connectivity control plane API.
 
 Designed for Electron/Node desktop clients, higher-layer interconnect plugins, and TypeScript backend services. Ships dual **ESM + CJS** builds with full `.d.ts` declarations and uses native Node.js 20+ `fetch`.
 
 ## Features
 
 - **Zero Runtime Dependencies**: Built on native `fetch`, `AbortController`, and `URLSearchParams` (Node.js 20+).
-- **Complete L1 API Parity**: 1:1 coverage with `harness-control` Gin routes and `api/openapi/control-v1.yaml` (`auth`, `users`, `nodes`, `relays`, `connections`, `policies`, and `listConsoleModules`).
+- **Complete L1 API Parity**: 1:1 coverage with `fusion-control` Gin routes and `api/openapi/control-v1.yaml` (`auth`, `users`, `nodes`, `relays`, `connections`, `policies`, and `listConsoleModules`).
 - **Flexible Auth**: Static `token`, mutable `setToken()`, or async `getToken: () => Promise<string>` callback for seamless desktop/service token refresh.
 - **First-Class Localization**: Configurable default `acceptLanguage` (`en-US` / `zh-CN`) with per-call `options.acceptLanguage` overrides.
-- **Typed Error Handling**: `HarnessAPIError` exposing `status`, `code`, `message`, and parsed `details`.
+- **Typed Error Handling**: `FusionApiError` exposing `status`, `code`, `message`, and parsed `details`.
 
 ## Installation
 
@@ -23,9 +23,9 @@ npm run build
 ## Quick Start
 
 ```ts
-import { HarnessControlClient, isHarnessAPIError } from '@harness-control/sdk';
+import { FusionControlClient, isFusionApiError } from '@fusionsync/control-sdk';
 
-const client = new HarnessControlClient({
+const client = new FusionControlClient({
   baseUrl: 'http://127.0.0.1:8080',
   acceptLanguage: 'en-US',
   timeoutMs: 15_000,
@@ -82,7 +82,7 @@ try {
     acceptLanguage: 'zh-CN',
   });
 } catch (err) {
-  if (isHarnessAPIError(err)) {
+  if (isFusionApiError(err)) {
     console.error(`[${err.status} ${err.code}] ${err.message}`);
   }
 }
@@ -105,6 +105,6 @@ npm run typecheck
 npm run build
 npm test
 
-# Include live E2E against a compiled harness-control binary:
-HARNESS_CONTROL_BIN=/path/to/harness-control npm test
+# Include live E2E against a compiled fusion-control binary:
+FUSION_CONTROL_BIN=/path/to/fusion-control npm test
 ```

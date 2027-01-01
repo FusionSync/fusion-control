@@ -3,16 +3,16 @@ requires = ["setuptools>=68.0"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "harness-control-sdk"
+name = "fusion-control-sdk"
 version = "1.0.0"
-description = "Strongly typed synchronous and asynchronous Python SDK for the harness-control connectivity control plane API."
+description = "Strongly typed synchronous and asynchronous Python SDK for the fusion-control connectivity control plane API."
 readme = "README.md"
 license = { text = "Apache-2.0" }
 requires-python = ">=3.10"
 authors = [
   { name = "Ryan Carter", email = "fusyn.top@gmail.com" },
 ]
-keywords = ["harness-control", "devicenet", "derp", "sdk", "httpx", "pydantic"]
+keywords = ["fusion-control", "devicenet", "derp", "sdk", "httpx", "pydantic"]
 classifiers = [
   "Development Status :: 4 - Beta",
   "Intended Audience :: Developers",
@@ -38,7 +38,7 @@ dev = [
 where = ["src"]
 
 [tool.setuptools.package-data]
-harness_control = ["py.typed"]
+fusion_control = ["py.typed"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"

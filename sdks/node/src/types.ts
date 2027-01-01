@@ -17,7 +17,7 @@ export type FetchLike = (input: string | URL | Request, init?: RequestInit) => P
 
 export type TokenProvider = () => string | null | undefined | Promise<string | null | undefined>;
 
-export interface HarnessControlClientOptions {
+export interface FusionControlClientOptions {
   baseUrl: string;
   token?: string;
   getToken?: TokenProvider;
@@ -427,7 +427,7 @@ export interface ConsoleModuleNav {
 }
 
 // ---------------------------------------------------------------------------
-// 8. Optional Compute Module APIs (requires HARNESS_MODULE_COMPUTE=true)
+// 8. Optional Compute Module APIs (requires FUSION_MODULE_COMPUTE=true)
 // ---------------------------------------------------------------------------
 
 export type InstanceProvider = 'supervisor_slot' | 'k8s_container' | 'cloud_vm';

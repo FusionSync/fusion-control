@@ -10,19 +10,19 @@ import (
 	"strings"
 	"testing"
 
-	ctlapi "github.com/FusionSync/harness-control/internal/control/api"
-	"github.com/FusionSync/harness-control/internal/control/auth"
-	"github.com/FusionSync/harness-control/internal/control/ice"
-	"github.com/FusionSync/harness-control/internal/control/lease"
-	"github.com/FusionSync/harness-control/internal/control/mesh"
-	"github.com/FusionSync/harness-control/internal/control/policy"
-	ctlsignal "github.com/FusionSync/harness-control/internal/control/signal"
-	"github.com/FusionSync/harness-control/internal/control/store"
-	"github.com/FusionSync/harness-control/internal/modules/compute"
-	"github.com/FusionSync/harness-control/pkg/sdk/controlv1"
-	"github.com/FusionSync/harness-control/pkg/sdk/meshv1"
-	"github.com/FusionSync/harness-control/pkg/server"
-	southboundv1 "github.com/FusionSync/harness-control/pkg/southbound/v1"
+	ctlapi "github.com/FusionSync/fusion-control/internal/control/api"
+	"github.com/FusionSync/fusion-control/internal/control/auth"
+	"github.com/FusionSync/fusion-control/internal/control/ice"
+	"github.com/FusionSync/fusion-control/internal/control/lease"
+	"github.com/FusionSync/fusion-control/internal/control/mesh"
+	"github.com/FusionSync/fusion-control/internal/control/policy"
+	ctlsignal "github.com/FusionSync/fusion-control/internal/control/signal"
+	"github.com/FusionSync/fusion-control/internal/control/store"
+	"github.com/FusionSync/fusion-control/internal/modules/compute"
+	"github.com/FusionSync/fusion-control/pkg/sdk/controlv1"
+	"github.com/FusionSync/fusion-control/pkg/sdk/meshv1"
+	"github.com/FusionSync/fusion-control/pkg/server"
+	southboundv1 "github.com/FusionSync/fusion-control/pkg/southbound/v1"
 )
 
 func repoRoot(t *testing.T) string {
@@ -58,10 +58,10 @@ func TestDockerfileAndCompose(t *testing.T) {
 		"CGO_ENABLED=0",
 		"go.sum",
 		"migrations",
-		"./cmd/harness-control",
+		"./cmd/fusion-control",
 		"distroless",
 		"alpine:",
-		`ENTRYPOINT ["/usr/local/bin/harness-control"]`,
+		`ENTRYPOINT ["/usr/local/bin/fusion-control"]`,
 	} {
 		if !strings.Contains(ctrlDF, want) {
 			t.Errorf("Dockerfile missing %q", want)
@@ -74,10 +74,10 @@ func TestDockerfileAndCompose(t *testing.T) {
 		"postgres:16",
 		"redis:",
 		"redis:7",
-		"harness-control:",
-		"HARNESS_CONTROL_DB_DRIVER",
-		"HARNESS_CONTROL_DB_DSN",
-		"HARNESS_CONTROL_REDIS_URL",
+		"fusion-control:",
+		"FUSION_CONTROL_DB_DRIVER",
+		"FUSION_CONTROL_DB_DSN",
+		"FUSION_CONTROL_REDIS_URL",
 		`user: "1000:1000"`,
 		"read_only: true",
 		"healthcheck:",
@@ -407,6 +407,7 @@ func TestRepositorySanitizationClean(t *testing.T) {
 	emailRe := regexp.MustCompile(`[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}`)
 	privateTermRe := regexp.MustCompile(`(?i)\b(baocode|deepseek-internal|internal\.corp|corp\.local|feishu|larksuite|bytedance|alibaba|tencent|huawei)\b`)
 	higherLayerRe := regexp.MustCompile(`(?i)\b(sandbox|dsh)\b`)
+	forbiddenOldNameRe := regexp.MustCompile(`(?i)` + "har" + "ness")
 	cjkRe := regexp.MustCompile(`[\p{Han}\x{3000}-\x{303F}\x{FF00}-\x{FFEF}]`)
 
 	allowedEmails := map[string]bool{
@@ -460,7 +461,8 @@ func TestRepositorySanitizationClean(t *testing.T) {
 		if rel == filepath.Join("test", "contract", "control_contract_test.go") ||
 			rel == "go.sum" ||
 			strings.HasSuffix(rel, "package-lock.json") ||
-			strings.HasPrefix(rel, filepath.Join("sdks", "node", "dist")+string(os.PathSeparator)) {
+			strings.HasPrefix(rel, filepath.Join("sdks", "node", "dist")+string(os.PathSeparator)) ||
+			strings.HasPrefix(rel, filepath.Join("sdks", "gatekeeper", "dist")+string(os.PathSeparator)) {
 			return nil
 		}
 		raw, err := os.ReadFile(path)
@@ -478,6 +480,9 @@ func TestRepositorySanitizationClean(t *testing.T) {
 		}
 		if m := privateTermRe.FindString(scanText); m != "" {
 			t.Errorf("sanitization failure (private term) in %s: %q", rel, m)
+		}
+		if m := forbiddenOldNameRe.FindString(scanText); m != "" {
+			t.Errorf("sanitization failure (forbidden old name) in %s: %q", rel, m)
 		}
 		if isCodeOrSpec(rel) {
 			if m := higherLayerRe.FindString(scanText); m != "" {

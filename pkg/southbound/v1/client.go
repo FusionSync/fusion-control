@@ -5,8 +5,8 @@ import (
 	"encoding/json"
 )
 
-// Client is the southbound executor client contract invoked by harness-control's
-// optional compute module (and implemented over HTTP by executors such as harness-supervisor).
+// Client is the southbound executor client contract invoked by fusion-control's
+// optional compute module (and implemented over HTTP by executors such as fusion-supervisor).
 type Client interface {
 	// Ensure is idempotent on (InstanceID, Generation): returns the existing slot
 	// or allocates and starts a new one.

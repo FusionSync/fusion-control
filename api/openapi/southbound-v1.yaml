@@ -1,12 +1,12 @@
 openapi: 3.1.0
 info:
-  title: harness-control Southbound Executor API
+  title: fusion-control Southbound Executor API
   version: 1.0.0
-  summary: Versioned southbound slot executor contract owned by harness-control
+  summary: Versioned southbound slot executor contract owned by fusion-control
   description: >
     Authoritative OpenAPI 3.1 specification for the southbound executor protocol
-    owned by `harness-control` (`pkg/southbound/v1`) and implemented by out-of-process
-    compute executors such as `harness-supervisor`.
+    owned by `fusion-control` (`pkg/southbound/v1`) and implemented by out-of-process
+    compute executors such as `fusion-supervisor`.
     All `/v1/*` endpoints require either verified mTLS client certificates or
     constant-time Bearer token authentication.
   license:
@@ -20,9 +20,9 @@ servers:
     description: In-cluster executor Pod (mTLS recommended)
     variables:
       pod:
-        default: harness-supervisor-0
+        default: fusion-supervisor-0
       service:
-        default: harness-supervisor
+        default: fusion-supervisor
       namespace:
         default: default
 

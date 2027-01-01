@@ -6,7 +6,7 @@ from collections.abc import Sequence
 from datetime import datetime
 from typing import Any
 
-from harness_control.models import (
+from fusion_control.models import (
     DomainCapabilities,
     OkResponse,
     PolicyCapability,
@@ -17,7 +17,7 @@ from harness_control.models import (
     PolicySubjectType,
     PolicyTicket,
 )
-from harness_control.resources._base import (
+from fusion_control.resources._base import (
     UNSET,
     AsyncResource,
     SyncResource,

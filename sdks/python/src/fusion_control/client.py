@@ -1,4 +1,4 @@
-"""Synchronous and asynchronous HTTP clients for harness-control v2."""
+"""Synchronous and asynchronous HTTP clients for fusion-control v2."""
 
 from __future__ import annotations
 
@@ -7,15 +7,15 @@ from typing import Any
 
 import httpx
 
-from harness_control.errors import raise_for_response
-from harness_control.models import ConsoleModuleNav, HealthStatus
-from harness_control.resources.auth import AsyncAuthResource, AuthResource
-from harness_control.resources.connections import AsyncConnectionsResource, ConnectionsResource
-from harness_control.resources.instances import AsyncInstancesResource, InstancesResource
-from harness_control.resources.nodes import AsyncNodesResource, NodesResource
-from harness_control.resources.policies import AsyncPoliciesResource, PoliciesResource
-from harness_control.resources.relays import AsyncRelaysResource, RelaysResource
-from harness_control.resources.users import AsyncUsersResource, UsersResource
+from fusion_control.errors import raise_for_response
+from fusion_control.models import ConsoleModuleNav, HealthStatus
+from fusion_control.resources.auth import AsyncAuthResource, AuthResource
+from fusion_control.resources.connections import AsyncConnectionsResource, ConnectionsResource
+from fusion_control.resources.instances import AsyncInstancesResource, InstancesResource
+from fusion_control.resources.nodes import AsyncNodesResource, NodesResource
+from fusion_control.resources.policies import AsyncPoliciesResource, PoliciesResource
+from fusion_control.resources.relays import AsyncRelaysResource, RelaysResource
+from fusion_control.resources.users import AsyncUsersResource, UsersResource
 
 DEFAULT_TIMEOUT = 30.0
 DEFAULT_ACCEPT_LANGUAGE = "en-US"
@@ -88,12 +88,12 @@ class _BaseClient:
         return response.json()
 
 
-class HarnessClient(_BaseClient):
-    """Synchronous client for the harness-control v2 HTTP API.
+class FusionClient(_BaseClient):
+    """Synchronous client for the fusion-control v2 HTTP API.
 
     Supports use as a context manager::
 
-        with HarnessClient("http://127.0.0.1:8080") as client:
+        with FusionClient("http://127.0.0.1:8080") as client:
             auth = client.auth.login("admin", "Secret123!")
             client.set_token(auth.token)
             nodes = client.nodes.list()
@@ -125,7 +125,7 @@ class HarnessClient(_BaseClient):
         self.policies = PoliciesResource(self)
         self.instances = InstancesResource(self)
 
-    def __enter__(self) -> HarnessClient:
+    def __enter__(self) -> FusionClient:
         return self
 
     def __exit__(
@@ -137,7 +137,7 @@ class HarnessClient(_BaseClient):
         self.close()
 
     def close(self) -> None:
-        """Close the underlying httpx.Client if owned by this HarnessClient."""
+        """Close the underlying httpx.Client if owned by this FusionClient."""
         if self._owns_client:
             self._http.close()
 
@@ -184,12 +184,12 @@ class HarnessClient(_BaseClient):
         return self._decode_response(response)
 
 
-class AsyncHarnessClient(_BaseClient):
-    """Asynchronous client for the harness-control v2 HTTP API.
+class AsyncFusionClient(_BaseClient):
+    """Asynchronous client for the fusion-control v2 HTTP API.
 
     Supports use as an async context manager::
 
-        async with AsyncHarnessClient("http://127.0.0.1:8080") as client:
+        async with AsyncFusionClient("http://127.0.0.1:8080") as client:
             auth = await client.auth.login("admin", "Secret123!")
             client.set_token(auth.token)
             nodes = await client.nodes.list()
@@ -223,7 +223,7 @@ class AsyncHarnessClient(_BaseClient):
         self.policies = AsyncPoliciesResource(self)
         self.instances = AsyncInstancesResource(self)
 
-    async def __aenter__(self) -> AsyncHarnessClient:
+    async def __aenter__(self) -> AsyncFusionClient:
         return self
 
     async def __aexit__(
@@ -235,7 +235,7 @@ class AsyncHarnessClient(_BaseClient):
         await self.aclose()
 
     async def aclose(self) -> None:
-        """Close the underlying httpx.AsyncClient if owned by this AsyncHarnessClient."""
+        """Close the underlying httpx.AsyncClient if owned by this AsyncFusionClient."""
         if self._owns_client:
             await self._http.aclose()
 

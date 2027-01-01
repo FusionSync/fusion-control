@@ -15,18 +15,18 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 
-	"github.com/FusionSync/harness-control/internal/control/api"
-	"github.com/FusionSync/harness-control/internal/control/auth"
-	"github.com/FusionSync/harness-control/internal/control/config"
-	ctli18n "github.com/FusionSync/harness-control/internal/control/i18n"
-	"github.com/FusionSync/harness-control/internal/control/ice"
-	"github.com/FusionSync/harness-control/internal/control/lease"
-	"github.com/FusionSync/harness-control/internal/control/mesh"
-	"github.com/FusionSync/harness-control/internal/control/policy"
-	ctlsignal "github.com/FusionSync/harness-control/internal/control/signal"
-	"github.com/FusionSync/harness-control/internal/control/store"
-	"github.com/FusionSync/harness-control/internal/pkg/clock"
-	"github.com/FusionSync/harness-control/internal/pkg/lifecycle"
+	"github.com/FusionSync/fusion-control/internal/control/api"
+	"github.com/FusionSync/fusion-control/internal/control/auth"
+	"github.com/FusionSync/fusion-control/internal/control/config"
+	ctli18n "github.com/FusionSync/fusion-control/internal/control/i18n"
+	"github.com/FusionSync/fusion-control/internal/control/ice"
+	"github.com/FusionSync/fusion-control/internal/control/lease"
+	"github.com/FusionSync/fusion-control/internal/control/mesh"
+	"github.com/FusionSync/fusion-control/internal/control/policy"
+	ctlsignal "github.com/FusionSync/fusion-control/internal/control/signal"
+	"github.com/FusionSync/fusion-control/internal/control/store"
+	"github.com/FusionSync/fusion-control/internal/pkg/clock"
+	"github.com/FusionSync/fusion-control/internal/pkg/lifecycle"
 )
 
 var validModuleNameRe = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,47}$`)
@@ -69,7 +69,7 @@ type Server struct {
 	closed  bool
 }
 
-// New constructs and initializes a harness-control Server (DB + core 5-table goose migrations,
+// New constructs and initializes a fusion-control Server (DB + core 5-table goose migrations,
 // optional Redis, Auth, DERP/ICE relays, domain-agnostic Policy Engine, Signaling Hub, Mesh
 // service, and Gin HTTP router). Call Close() when done.
 func New(ctx context.Context, cfg Config, opts ...Option) (*Server, error) {
@@ -484,7 +484,7 @@ func (s *Server) Run(ctx context.Context) error {
 	}
 	grp := lifecycle.NewGroup()
 	grp.Add(&httpComponent{server: httpServer, logger: s.logger})
-	s.logger.Info("starting harness-control",
+	s.logger.Info("starting fusion-control",
 		"listen", s.cfg.ListenAddr,
 		"db", s.db.Driver,
 		"redis", s.redisMgr != nil,

@@ -1,4 +1,4 @@
-// Package control contains the internal packages of harness-control, the Layer 1
+// Package control contains the internal packages of fusion-control, the Layer 1
 // connectivity control plane.
 //
 // Layering (lower layers MUST NOT import higher layers):
@@ -11,6 +11,6 @@
 //	L0  internal/pkg/**,       clock, lifecycle, public wire/SDK contracts
 //	    pkg/sdk/**
 //
-// External applications embed harness-control via pkg/server and MUST NOT import
+// External applications embed fusion-control via pkg/server and MUST NOT import
 // internal/control/** directly.
 package control

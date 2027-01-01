@@ -16,7 +16,7 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
-	"github.com/FusionSync/harness-control/migrations"
+	"github.com/FusionSync/fusion-control/migrations"
 )
 
 // Driver names supported by Open.

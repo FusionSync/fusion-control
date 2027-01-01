@@ -1,4 +1,4 @@
-// Package main demonstrates embedding harness-control via pkg/server and registering
+// Package main demonstrates embedding fusion-control via pkg/server and registering
 // an in-process capability module with its own policy domain + DomainHandler, goose
 // migrations, Gin routes, i18n catalog, and console navigation extension.
 package main
@@ -19,7 +19,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 
-	"github.com/FusionSync/harness-control/pkg/server"
+	"github.com/FusionSync/fusion-control/pkg/server"
 )
 
 //go:embed migrations/postgres/*.sql

@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from typing import Any
 
-from harness_control.models import OkResponse, RelayAuthConfig, RelayEndpoint, RelayKind
-from harness_control.resources._base import (
+from fusion_control.models import OkResponse, RelayAuthConfig, RelayEndpoint, RelayKind
+from fusion_control.resources._base import (
     AsyncResource,
     SyncResource,
     clean_params,

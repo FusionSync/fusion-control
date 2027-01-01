@@ -13,8 +13,8 @@ import (
 	"gorm.io/datatypes"
 	"gorm.io/gorm"
 
-	"github.com/FusionSync/harness-control/internal/pkg/clock"
-	"github.com/FusionSync/harness-control/pkg/server"
+	"github.com/FusionSync/fusion-control/internal/pkg/clock"
+	"github.com/FusionSync/fusion-control/pkg/server"
 )
 
 var (
@@ -89,7 +89,7 @@ type Service struct {
 	wakeRetry     time.Duration
 	clk           clock.Clock
 
-	// Bridges provided by harness-control's pkg/server.RouteContext
+	// Bridges provided by fusion-control's pkg/server.RouteContext
 	evalPolicy      func(ctx context.Context, req server.EvalRequest) (server.EvalDecision, error)
 	acquireLease    func(ctx context.Context, key, owner string, ttl time.Duration) (int64, bool, error)
 	releaseLeaseFn  func(ctx context.Context, key, owner string, epoch int64) error

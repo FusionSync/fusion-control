@@ -1,6 +1,6 @@
-"""Live E2E integration tests against a real running harness-control binary.
+"""Live E2E integration tests against a real running fusion-control binary.
 
-Set HARNESS_CONTROL_BIN=/path/to/harness-control (or HARNESS_CONTROL_URL=http://127.0.0.1:PORT)
+Set FUSION_CONTROL_BIN=/path/to/fusion-control (or FUSION_CONTROL_URL=http://127.0.0.1:PORT)
 to execute the live suite. When neither environment variable is configured, tests skip cleanly.
 """
 
@@ -18,11 +18,11 @@ from collections.abc import Generator
 import httpx
 import pytest
 
-from harness_control import (
-    AsyncHarnessClient,
+from fusion_control import (
+    AsyncFusionClient,
     AuthenticationError,
     ConflictError,
-    HarnessClient,
+    FusionClient,
     NotFoundError,
     PermissionDeniedError,
     PolicyCapability,
@@ -154,11 +154,11 @@ def _spawn_control_server(binary_path: str) -> tuple[subprocess.Popen[bytes], st
     env = os.environ.copy()
     env.update(
         {
-            "HARNESS_CONTROL_LISTEN_ADDR": f"127.0.0.1:{port}",
-            "HARNESS_CONTROL_PUBLIC_BASE_URL": base_url,
-            "HARNESS_CONTROL_DB_DRIVER": "sqlite",
-            "HARNESS_CONTROL_DB_DSN": ":memory:",
-            "HARNESS_CONTROL_JWT_SECRET": "sdk-e2e-test-jwt-secret-32-bytes!!",
+            "FUSION_CONTROL_LISTEN_ADDR": f"127.0.0.1:{port}",
+            "FUSION_CONTROL_PUBLIC_BASE_URL": base_url,
+            "FUSION_CONTROL_DB_DRIVER": "sqlite",
+            "FUSION_CONTROL_DB_DSN": ":memory:",
+            "FUSION_CONTROL_JWT_SECRET": "sdk-e2e-test-jwt-secret-32-bytes!!",
         }
     )
     proc = subprocess.Popen(
@@ -171,7 +171,7 @@ def _spawn_control_server(binary_path: str) -> tuple[subprocess.Popen[bytes], st
     while time.monotonic() < deadline:
         if proc.poll() is not None:
             stderr = proc.stderr.read().decode("utf-8", errors="replace") if proc.stderr else ""
-            raise RuntimeError(f"harness-control exited prematurely: {stderr}")
+            raise RuntimeError(f"fusion-control exited prematurely: {stderr}")
         try:
             resp = httpx.get(f"{base_url}/healthz", timeout=1.0)
             if resp.status_code == 200:
@@ -180,19 +180,19 @@ def _spawn_control_server(binary_path: str) -> tuple[subprocess.Popen[bytes], st
             pass
         time.sleep(0.1)
     proc.terminate()
-    raise TimeoutError("Timed out waiting for harness-control /healthz")
+    raise TimeoutError("Timed out waiting for fusion-control /healthz")
 
 
 @pytest.fixture(scope="module")
 def live_control_url() -> Generator[str, None, None]:
-    external_url = os.environ.get("HARNESS_CONTROL_URL", "").strip()
+    external_url = os.environ.get("FUSION_CONTROL_URL", "").strip()
     if external_url:
         yield external_url.rstrip("/")
         return
 
-    binary_path = os.environ.get("HARNESS_CONTROL_BIN", "").strip()
+    binary_path = os.environ.get("FUSION_CONTROL_BIN", "").strip()
     if not binary_path or not os.path.isfile(binary_path):
-        pytest.skip("HARNESS_CONTROL_BIN or HARNESS_CONTROL_URL not configured")
+        pytest.skip("FUSION_CONTROL_BIN or FUSION_CONTROL_URL not configured")
 
     proc, url = _spawn_control_server(binary_path)
     try:
@@ -207,7 +207,7 @@ def live_control_url() -> Generator[str, None, None]:
 
 
 def test_live_sync_full_lifecycle_and_i18n(live_control_url: str) -> None:
-    with HarnessClient(live_control_url, accept_language="en-US") as client:
+    with FusionClient(live_control_url, accept_language="en-US") as client:
         assert client.healthz().status == "ok"
         assert client.readyz().status == "ready"
 
@@ -267,7 +267,7 @@ def test_live_sync_full_lifecycle_and_i18n(live_control_url: str) -> None:
         assert ext_user.auth_provider == "oidc"
 
         # Non-admin permission denied (403)
-        with HarnessClient(live_control_url) as member_client:
+        with FusionClient(live_control_url) as member_client:
             m_login = member_client.auth.login("alice", "MemberPass456!")
             member_client.set_token(m_login.token)
             with pytest.raises(PermissionDeniedError) as perm_err:
@@ -385,7 +385,7 @@ def test_live_sync_full_lifecycle_and_i18n(live_control_url: str) -> None:
 
 
 async def test_live_async_client_e2e(live_control_url: str) -> None:
-    async with AsyncHarnessClient(live_control_url, accept_language="en-US") as client:
+    async with AsyncFusionClient(live_control_url, accept_language="en-US") as client:
         assert (await client.healthz()).status == "ok"
         login = await client.auth.login("admin", "AdminPass456!")
         client.set_token(login.token)

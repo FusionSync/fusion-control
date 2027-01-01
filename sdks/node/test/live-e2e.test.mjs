@@ -5,7 +5,7 @@ import { existsSync } from 'node:fs';
 import net from 'node:net';
 import test from 'node:test';
 
-import { HarnessControlClient, isHarnessAPIError } from '../dist/index.js';
+import { FusionControlClient, isFusionApiError } from '../dist/index.js';
 
 function findFreePort() {
   return new Promise((resolve, reject) => {
@@ -39,11 +39,11 @@ async function startLiveControlServer(binaryPath) {
   const proc = spawn(binaryPath, [], {
     env: {
       ...process.env,
-      HARNESS_CONTROL_LISTEN_ADDR: `127.0.0.1:${port}`,
-      HARNESS_CONTROL_PUBLIC_BASE_URL: baseUrl,
-      HARNESS_CONTROL_DB_DRIVER: 'sqlite',
-      HARNESS_CONTROL_DB_DSN: ':memory:',
-      HARNESS_CONTROL_JWT_SECRET: 'node-sdk-e2e-jwt-secret-32-bytes!!',
+      FUSION_CONTROL_LISTEN_ADDR: `127.0.0.1:${port}`,
+      FUSION_CONTROL_PUBLIC_BASE_URL: baseUrl,
+      FUSION_CONTROL_DB_DRIVER: 'sqlite',
+      FUSION_CONTROL_DB_DSN: ':memory:',
+      FUSION_CONTROL_JWT_SECRET: 'node-sdk-e2e-jwt-secret-32-bytes!!',
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
@@ -122,19 +122,19 @@ async function registerLiveNode(baseUrl, token, displayName) {
   return regBody.node_id;
 }
 
-const externalUrl = (process.env.HARNESS_CONTROL_URL || '').trim().replace(/\/+$/, '');
-const binaryPath = (process.env.HARNESS_CONTROL_BIN || '').trim();
+const externalUrl = (process.env.FUSION_CONTROL_URL || '').trim().replace(/\/+$/, '');
+const binaryPath = (process.env.FUSION_CONTROL_BIN || '').trim();
 const hasLiveTarget = Boolean(externalUrl || (binaryPath && existsSync(binaryPath)));
 
 test(
-  'live E2E against real harness-control covers all L1 domains and en-US/zh-CN i18n',
-  { skip: !hasLiveTarget ? 'HARNESS_CONTROL_BIN or HARNESS_CONTROL_URL not configured' : false },
+  'live E2E against real fusion-control covers all L1 domains and en-US/zh-CN i18n',
+  { skip: !hasLiveTarget ? 'FUSION_CONTROL_BIN or FUSION_CONTROL_URL not configured' : false },
   async () => {
     const server = externalUrl ? null : await startLiveControlServer(binaryPath);
     const baseUrl = externalUrl || server.baseUrl;
 
     try {
-      const client = new HarnessControlClient({
+      const client = new FusionControlClient({
         baseUrl,
         acceptLanguage: 'en-US',
       });
@@ -171,8 +171,8 @@ test(
         zhErr = err;
       }
 
-      assert.equal(isHarnessAPIError(enErr), true);
-      assert.equal(isHarnessAPIError(zhErr), true);
+      assert.equal(isFusionApiError(enErr), true);
+      assert.equal(isFusionApiError(zhErr), true);
       assert.equal(enErr.status, 409);
       assert.equal(enErr.code, 'already_initialized');
       assert.equal(zhErr.status, 409);

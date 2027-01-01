@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, Any, Final
 from urllib.parse import quote
 
 if TYPE_CHECKING:
-    from harness_control.client import AsyncHarnessClient, HarnessClient
+    from fusion_control.client import AsyncFusionClient, FusionClient
 
 
 class _UnsetType:
@@ -54,12 +54,12 @@ def clean_params(params: dict[str, Any]) -> dict[str, str]:
 class SyncResource:
     """Base class for synchronous domain sub-clients."""
 
-    def __init__(self, client: HarnessClient) -> None:
+    def __init__(self, client: FusionClient) -> None:
         self._client = client
 
 
 class AsyncResource:
     """Base class for asynchronous domain sub-clients."""
 
-    def __init__(self, client: AsyncHarnessClient) -> None:
+    def __init__(self, client: AsyncFusionClient) -> None:
         self._client = client

@@ -8,15 +8,15 @@ import (
 	"strings"
 	"time"
 
-	computemigrations "github.com/FusionSync/harness-control/internal/modules/compute/migrations"
-	"github.com/FusionSync/harness-control/internal/pkg/clock"
-	"github.com/FusionSync/harness-control/pkg/server"
+	computemigrations "github.com/FusionSync/fusion-control/internal/modules/compute/migrations"
+	"github.com/FusionSync/fusion-control/internal/pkg/clock"
+	"github.com/FusionSync/fusion-control/pkg/server"
 )
 
 //go:embed locales/*.json
 var localeFiles embed.FS
 
-// Options configures the optional first-party compute module registered into harness-control.
+// Options configures the optional first-party compute module registered into fusion-control.
 type Options struct {
 	SupervisorToken  string
 	PublicBaseURL    string
@@ -67,9 +67,9 @@ func Register(ctx context.Context, srv *server.Server, opts Options) (*Runtime, 
 	return rt, nil
 }
 
-// NewModule constructs the first-party optional `compute` server.Module for harness-control.
+// NewModule constructs the first-party optional `compute` server.Module for fusion-control.
 //
-// When enabled via HARNESS_MODULE_COMPUTE=true, it registers:
+// When enabled via FUSION_MODULE_COMPUTE=true, it registers:
 //   - Isolated goose migrations for the `instances` table (zero foreign keys, nullable node_id)
 //   - The `compute` policy capability domain + computeDomainHandler callbacks
 //   - Localized en / zh-CN message catalogs for compute errors and capability descriptions

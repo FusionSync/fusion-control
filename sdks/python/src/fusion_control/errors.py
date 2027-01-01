@@ -1,4 +1,4 @@
-"""Typed exception hierarchy for harness-control HTTP API responses."""
+"""Typed exception hierarchy for fusion-control HTTP API responses."""
 
 from __future__ import annotations
 
@@ -7,8 +7,8 @@ from typing import Any
 import httpx
 
 
-class HarnessAPIError(Exception):
-    """Base exception raised when harness-control returns a non-2xx HTTP response."""
+class FusionApiError(Exception):
+    """Base exception raised when fusion-control returns a non-2xx HTTP response."""
 
     def __init__(
         self,
@@ -24,27 +24,27 @@ class HarnessAPIError(Exception):
         super().__init__(f"[{status_code} {code}] {message}")
 
 
-class ValidationError(HarnessAPIError):
+class ValidationError(FusionApiError):
     """Raised on HTTP 400 Bad Request or 422 Unprocessable Entity."""
 
 
-class AuthenticationError(HarnessAPIError):
+class AuthenticationError(FusionApiError):
     """Raised on HTTP 401 Unauthorized."""
 
 
-class PermissionDeniedError(HarnessAPIError):
+class PermissionDeniedError(FusionApiError):
     """Raised on HTTP 403 Forbidden."""
 
 
-class NotFoundError(HarnessAPIError):
+class NotFoundError(FusionApiError):
     """Raised on HTTP 404 Not Found."""
 
 
-class ConflictError(HarnessAPIError):
+class ConflictError(FusionApiError):
     """Raised on HTTP 409 Conflict."""
 
 
-_STATUS_TO_ERROR: dict[int, type[HarnessAPIError]] = {
+_STATUS_TO_ERROR: dict[int, type[FusionApiError]] = {
     400: ValidationError,
     401: AuthenticationError,
     403: PermissionDeniedError,
@@ -55,7 +55,7 @@ _STATUS_TO_ERROR: dict[int, type[HarnessAPIError]] = {
 
 
 def raise_for_response(response: httpx.Response) -> None:
-    """Inspect an httpx.Response and raise the matching HarnessAPIError subclass on error."""
+    """Inspect an httpx.Response and raise the matching FusionApiError subclass on error."""
     if response.is_success:
         return
 
@@ -77,7 +77,7 @@ def raise_for_response(response: httpx.Response) -> None:
             body = raw_text
             message = raw_text.strip() or message
 
-    exc_cls = _STATUS_TO_ERROR.get(response.status_code, HarnessAPIError)
+    exc_cls = _STATUS_TO_ERROR.get(response.status_code, FusionApiError)
     raise exc_cls(
         status_code=response.status_code,
         code=code,
