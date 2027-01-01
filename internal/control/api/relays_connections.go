@@ -9,9 +9,9 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 
-	"github.com/harness-sandbox/harness-sandbox/internal/control/ice"
-	"github.com/harness-sandbox/harness-sandbox/internal/control/mesh"
-	"github.com/harness-sandbox/harness-sandbox/internal/control/store"
+	"github.com/FusionSync/harness-control/internal/control/ice"
+	"github.com/FusionSync/harness-control/internal/control/mesh"
+	"github.com/FusionSync/harness-control/internal/control/store"
 )
 
 // -----------------------------------------------------------------------------
@@ -72,7 +72,7 @@ func (s *Server) handleListRelays(c *gin.Context) {
 
 type createRelayRequest struct {
 	Name       string               `json:"name" validate:"required,min=1,max=128"`
-	Kind       string               `json:"kind" validate:"required,oneof=stun turn relay"`
+	Kind       string               `json:"kind" validate:"required,oneof=derp stun turn"`
 	Endpoint   string               `json:"endpoint" validate:"required,min=1,max=255"`
 	Region     string               `json:"region" validate:"max=64"`
 	AuthConfig *ice.RelayAuthConfig `json:"authConfig"`
@@ -219,7 +219,7 @@ type reportConnectionRequest struct {
 	DstNodeID     string     `json:"dstNodeId" validate:"required,uuid"`
 	DstOwnerID    string     `json:"dstOwnerId"`
 	Capability    string     `json:"capability"`
-	PathKind      string     `json:"pathKind" validate:"required,oneof=p2p turn relay"`
+	PathKind      string     `json:"pathKind" validate:"required,oneof=lan p2p turn derp relay"`
 	RelayEndpoint string     `json:"relayEndpoint"`
 	RTTMs         *int       `json:"rttMs"`
 	Status        string     `json:"status" validate:"required,oneof=active closed rejected"`

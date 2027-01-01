@@ -43,7 +43,6 @@ import { PairingModal } from '../components/PairingModal';
 import { PolicyRuleModal } from '../components/PolicyRuleModal';
 import type {
   DomainCapabilities,
-  InstanceView,
   NodeStatus,
   NodeView,
   PolicyRuleView,
@@ -82,21 +81,6 @@ function extractReason(rule: PolicyRuleView): string {
   return typeof reason === 'string' ? reason : '';
 }
 
-function phaseColor(phase: string): string {
-  switch (phase) {
-    case 'running':
-      return 'teal';
-    case 'suspended':
-      return 'yellow';
-    case 'stopped':
-      return 'gray';
-    case 'error':
-      return 'red';
-    default:
-      return 'blue';
-  }
-}
-
 export function NodesPage() {
   const { t, i18n } = useTranslation();
   const { user } = useAuth();
@@ -106,7 +90,6 @@ export function NodesPage() {
   const [search, setSearch] = useState('');
   const [loading, setLoading] = useState(true);
   const [nodes, setNodes] = useState<NodeView[]>([]);
-  const [instances, setInstances] = useState<InstanceView[]>([]);
   const [users, setUsers] = useState<UserView[]>([]);
   const [capabilities, setCapabilities] = useState<DomainCapabilities[]>([]);
   const [allNodePolicies, setAllNodePolicies] = useState<PolicyRuleView[]>([]);
@@ -127,15 +110,13 @@ export function NodesPage() {
   const loadData = useCallback(async () => {
     setLoading(true);
     try {
-      const [nodesRes, instancesRes, capsRes, policiesRes, usersRes] = await Promise.all([
+      const [nodesRes, capsRes, policiesRes, usersRes] = await Promise.all([
         api.listNodes({ status: statusFilter }),
-        api.listInstances(),
         api.listCapabilities(),
         api.listPolicies({ resource_type: 'node' }),
         isAdmin ? api.listUsers() : Promise.resolve([]),
       ]);
       setNodes(nodesRes);
-      setInstances(instancesRes);
       setCapabilities(capsRes);
       setAllNodePolicies(policiesRes);
       setUsers(usersRes);
@@ -185,16 +166,6 @@ export function NodesPage() {
     for (const u of users) map.set(u.id, u);
     return map;
   }, [users]);
-
-  const instanceByNodeId = useMemo(() => {
-    const map = new Map<string, InstanceView>();
-    for (const inst of instances) {
-      if (inst.nodeId) {
-        map.set(inst.nodeId, inst);
-      }
-    }
-    return map;
-  }, [instances]);
 
   const formatOwner = useCallback(
     (ownerId: string) => {
@@ -407,7 +378,6 @@ export function NodesPage() {
     }
   };
 
-  const selectedLinkedInstance = selectedNode ? instanceByNodeId.get(selectedNode.id) : undefined;
   const canEditSelectedNode =
     selectedNode && selectedNode.status === 'active' && (isAdmin || selectedNode.ownerId === user?.id);
 
@@ -471,13 +441,11 @@ export function NodesPage() {
                 <Table.Th>{t('nodes.colStatus')}</Table.Th>
                 <Table.Th>{t('nodes.colOwner')}</Table.Th>
                 <Table.Th>{t('nodes.colCapabilities')}</Table.Th>
-                <Table.Th>{t('nodes.colLinkedInstance')}</Table.Th>
                 <Table.Th>{t('nodes.colDeviceNetId')}</Table.Th>
               </Table.Tr>
             </Table.Thead>
             <Table.Tbody>
               {filteredNodes.map((node) => {
-                const linkedInst = instanceByNodeId.get(node.id);
                 const paused = allNodePolicies.some((r) => isPauseRule(r, node.id));
                 const banned = allNodePolicies.some((r) => isBanRule(r, node.id));
                 const online = node.presence === 'online';
@@ -539,20 +507,6 @@ export function NodesPage() {
                               {cap}
                             </Badge>
                           ))}
-                        </Group>
-                      ) : (
-                        <Text size="xs" c="#94a3b8">
-                          -
-                        </Text>
-                      )}
-                    </Table.Td>
-                    <Table.Td>
-                      {linkedInst ? (
-                        <Group gap={6} wrap="nowrap">
-                          <Code fz="xs">{shortId(linkedInst.id)}</Code>
-                          <Badge size="xs" variant="light" color={phaseColor(linkedInst.phase)}>
-                            {linkedInst.phase}
-                          </Badge>
                         </Group>
                       ) : (
                         <Text size="xs" c="#94a3b8">
@@ -794,39 +748,6 @@ export function NodesPage() {
 
             <Stack gap={6}>
               <Text size="xs" fw={600} c="#475569" tt="uppercase">
-                {t('nodes.linkedInstanceSection')}
-              </Text>
-              {selectedLinkedInstance ? (
-                <Paper withBorder p="sm" radius="sm" bg="#f8fafc" style={{ borderColor: '#e2e8f0' }}>
-                  <Group justify="space-between" mb={4}>
-                    <Code fz="xs">{selectedLinkedInstance.id}</Code>
-                    <Badge
-                      size="xs"
-                      variant="light"
-                      color={phaseColor(selectedLinkedInstance.phase)}
-                    >
-                      {selectedLinkedInstance.phase}
-                    </Badge>
-                  </Group>
-                  <Text size="xs" c="#475569">
-                    {t('nodes.linkedInstanceDetail', {
-                      provider: selectedLinkedInstance.provider,
-                      desired: selectedLinkedInstance.desiredState,
-                      epoch: selectedLinkedInstance.leaseEpoch,
-                    })}
-                  </Text>
-                </Paper>
-              ) : (
-                <Text size="xs" c="#64748b">
-                  {t('nodes.noLinkedInstance')}
-                </Text>
-              )}
-            </Stack>
-
-            <Divider color="#e2e8f0" />
-
-            <Stack gap={6}>
-              <Text size="xs" fw={600} c="#475569" tt="uppercase">
                 {t('nodes.activePoliciesSection', { count: drawerPolicies.length })}
               </Text>
               {drawerLoading ? (
@@ -950,7 +871,6 @@ export function NodesPage() {
           capabilities={capabilities}
           users={users}
           nodes={nodes}
-          instances={instances}
           editingRule={editingDrawerRule}
           title={
             editingDrawerRule

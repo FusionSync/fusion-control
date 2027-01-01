@@ -13,7 +13,7 @@ import (
 
 	"github.com/redis/go-redis/v9"
 
-	"github.com/harness-sandbox/harness-sandbox/internal/pkg/clock"
+	"github.com/FusionSync/harness-control/internal/pkg/clock"
 )
 
 // PresenceState holds live runtime presence metadata cached in Redis or memory.

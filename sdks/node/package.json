@@ -1,7 +1,7 @@
 {
-  "name": "@harness-sandbox/control-sdk",
-  "version": "2.0.0",
-  "description": "Strongly typed, zero-dependency TypeScript/Node.js SDK for the harness-control v2 API.",
+  "name": "@harness-control/sdk",
+  "version": "1.0.0",
+  "description": "Strongly typed, zero-dependency TypeScript/Node.js SDK for the harness-control connectivity control plane API.",
   "type": "module",
   "license": "Apache-2.0",
   "author": "Ryan Carter <fusyn.top@gmail.com>",
@@ -36,9 +36,9 @@
     "test:e2e": "node --test test/live-e2e.test.mjs"
   },
   "keywords": [
-    "harness-sandbox",
     "harness-control",
     "devicenet",
+    "derp",
     "sdk",
     "typescript"
   ],

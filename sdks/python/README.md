@@ -1,13 +1,13 @@
 # harness-control-sdk (Python)
 
-Strongly typed synchronous and asynchronous Python SDK for the **`harness-control` v2** HTTP API.
+Strongly typed synchronous and asynchronous Python SDK for the **`harness-control`** connectivity control plane API.
 
 Built on [`httpx`](https://www.python-httpx.org/) and [`pydantic` v2](https://docs.pydantic.dev/), the SDK fits naturally into FastAPI, Django, CLI tools, and async background workers.
 
 ## Features
 
 - **Sync & Async Clients**: `HarnessClient` and `AsyncHarnessClient` with context manager support (`with` / `async with`) and optional custom `httpx.Client` / `httpx.AsyncClient` injection.
-- **Full 7-Domain Parity**: 1:1 coverage with `harness-control` Gin routes and `api/openapi/control-v1.yaml` (`auth`, `users`, `nodes`, `relays`, `connections`, `instances`, `policies`).
+- **Complete L1 API Parity**: 1:1 coverage with `harness-control` Gin routes and `api/openapi/control-v1.yaml` (`auth`, `users`, `nodes`, `relays`, `connections`, `policies`, and `list_console_modules`).
 - **Pydantic v2 Models**: Full type annotations (`py.typed`), camelCase wire aliases, and snake_case Python attributes.
 - **Typed Error Hierarchy**: `HarnessAPIError` plus status-mapped subclasses (`ValidationError`, `AuthenticationError`, `PermissionDeniedError`, `NotFoundError`, `ConflictError`).
 - **First-Class Localization**: Configurable default `accept_language` (`en-US` / `zh-CN`) with per-call overrides.
@@ -23,7 +23,7 @@ pip install -e "sdks/python[dev]"
 ## Quick Start (Synchronous)
 
 ```python
-from harness_control import HarnessClient, InstanceLimits, InstanceSpec
+from harness_control import HarnessClient, PolicyCapability
 
 with HarnessClient("http://127.0.0.1:8080", accept_language="en-US") as client:
     status = client.auth.setup_status()
@@ -34,29 +34,29 @@ with HarnessClient("http://127.0.0.1:8080", accept_language="en-US") as client:
 
     client.set_token(session.token)
 
-    me = client.auth.me()
-    print(f"Signed in as {me.display_name} ({me.platform_role})")
-
-    # Create a suspended sandbox_slot instance
-    inst = client.instances.create(
-        provider="sandbox_slot",
-        desired_state="running",
-        spec=InstanceSpec(
-            limits=InstanceLimits(cpu_milli=2000, memory_mib=2048, pids=256),
-            idle_suspend_seconds=1800,
-        ),
-        start_now=False,
+    # Register a primary DERP relay endpoint
+    relay = client.relays.create(
+        "dc-1-derp",
+        "derp",
+        "http://10.0.0.5/derp",
+        region="dc-1",
+        weight=200,
     )
-    print("Proxy URL:", client.instances.proxy_url(inst.id, "healthz"))
+    print("Configured DERP relay:", relay.endpoint)
 
-    # Manage policy rules (including PATCH /v1/policies/:id)
+    # Register a custom capability domain and manage policy rules
+    client.policies.register_capability(
+        "remote_files",
+        [PolicyCapability(action="files:read", label="Read Files", conditions=["paths", "readonly"])],
+        description="Remote file access capabilities",
+    )
     rule = client.policies.create(
-        domain="dsh",
+        domain="remote_files",
         subject_type="user",
-        subject_id=me.id,
+        subject_id=session.user.id,
         resource_type="node",
         resource_id="*",
-        action="route:sidebar/files/read",
+        action="files:read",
         effect="allow",
         conditions={"readonly": True},
     )
@@ -77,9 +77,8 @@ async def main() -> None:
         client.set_token(session.token)
 
         relays = await client.relays.list(enabled=True)
-        hosts = await client.instances.list_hosts()
         capabilities = await client.policies.list_capabilities(accept_language="zh-CN")
-        print(f"Relays: {len(relays)}, Hosts: {len(hosts)}, Domains: {len(capabilities)}")
+        print(f"Relays: {len(relays)}, Domains: {len(capabilities)}")
 
         try:
             await client.nodes.get("00000000-0000-0000-0000-000000000000")
@@ -90,30 +89,14 @@ async def main() -> None:
 asyncio.run(main())
 ```
 
-## Error Handling
-
-All non-2xx responses raise `HarnessAPIError` (or a specific subclass):
-
-| HTTP Status | Exception Class |
-|---|---|
-| `400`, `422` | `ValidationError` |
-| `401` | `AuthenticationError` |
-| `403` | `PermissionDeniedError` |
-| `404` | `NotFoundError` |
-| `409` | `ConflictError` |
-| Other `4xx`/`5xx` | `HarnessAPIError` |
-
-Each exception exposes `.status_code`, `.code`, `.message`, and `.body`.
-
 ## Resource Coverage
 
-- `client.healthz()`, `client.readyz()`
+- `client.healthz()`, `client.readyz()`, `client.list_console_modules()`
 - `client.auth`: `setup_status`, `setup`, `login`, `me`, `change_password`
 - `client.users`: `list`, `create`, `get`, `update`, `reset_password`, `upsert_external`
 - `client.nodes`: `list`, `get`, `update`, `archive`, `start_pairing`, `exchange_pairing`
 - `client.relays`: `list`, `create`, `update`, `delete`
 - `client.connections`: `list`, `report`
-- `client.instances`: `list`, `create`, `get`, `delete`, `start`, `suspend`, `stop`, `proxy_url`, `list_hosts`, `register_host`, `heartbeat_host`
 - `client.policies`: `list`, `create`, `update`, `delete`, `list_capabilities`, `register_capability`, `issue_ticket`
 
 ## Running Tests

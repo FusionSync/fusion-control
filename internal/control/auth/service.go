@@ -19,9 +19,9 @@ import (
 	"gorm.io/datatypes"
 	"gorm.io/gorm"
 
-	"github.com/harness-sandbox/harness-sandbox/internal/control/lease"
-	"github.com/harness-sandbox/harness-sandbox/internal/control/store"
-	"github.com/harness-sandbox/harness-sandbox/internal/pkg/clock"
+	"github.com/FusionSync/harness-control/internal/control/lease"
+	"github.com/FusionSync/harness-control/internal/control/store"
+	"github.com/FusionSync/harness-control/internal/pkg/clock"
 )
 
 // Sentinel errors for auth and user management.

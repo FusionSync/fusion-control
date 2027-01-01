@@ -10,15 +10,12 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 PlatformRole = Literal["admin", "member"]
 UserStatus = Literal["active", "disabled"]
 NodeStatus = Literal["active", "archived"]
-RelayKind = Literal["stun", "turn", "relay"]
-PathKind = Literal["p2p", "turn", "relay"]
+RelayKind = Literal["derp", "stun", "turn"]
+PathKind = Literal["lan", "p2p", "turn", "derp", "relay"]
 ConnectionStatus = Literal["active", "closed", "rejected"]
-InstanceProvider = Literal["sandbox_slot", "k8s_container", "cloud_vm"]
-InstanceDesiredState = Literal["running", "stopped"]
-InstancePhase = Literal["pending", "running", "suspended", "stopped", "error"]
 PolicySource = Literal["admin", "external", "owner"]
 PolicySubjectType = Literal["user", "any"]
-PolicyResourceType = Literal["node", "instance", "*"]
+PolicyResourceType = str
 PolicyEffect = Literal["allow", "deny"]
 
 
@@ -149,7 +146,7 @@ class RelayAuthConfig(HarnessModel):
 
 
 class RelayEndpoint(HarnessModel):
-    """STUN, TURN, or circuit-relay endpoint returned by /v1/relays."""
+    """DERP, STUN, or TURN relay endpoint returned by /v1/relays."""
 
     id: str
     name: str
@@ -206,90 +203,7 @@ class ConnectionList(HarnessModel):
 
 
 # ---------------------------------------------------------------------------
-# 6. Instances & Hosts
-# ---------------------------------------------------------------------------
-
-
-class InstanceLimits(HarnessModel):
-    """Technical CPU, memory, and PID caps for an instance slot."""
-
-    cpu_milli: int = 1000
-    memory_mib: int = 1024
-    pids: int = 256
-
-
-class InstanceMount(HarnessModel):
-    """Storage mount binding declared inside InstanceSpec."""
-
-    name: str
-    source: str
-    target: str
-    read_only: bool = False
-
-
-class InstanceSpec(HarnessModel):
-    """Pure technical specification persisted in instances.spec."""
-
-    limits: InstanceLimits = Field(default_factory=InstanceLimits)
-    mounts: list[InstanceMount] = Field(default_factory=list)
-    idle_suspend_seconds: int = 1800
-
-    @field_validator("mounts", mode="before")
-    @classmethod
-    def _coerce_mounts(cls, value: Any) -> list[Any]:
-        return [] if value is None else value
-
-
-class Instance(HarnessModel):
-    """Compute instance returned by /v1/instances."""
-
-    id: str
-    owner_id: str = Field(alias="ownerId")
-    node_id: str | None = Field(default=None, alias="nodeId")
-    provider: InstanceProvider
-    provider_ref: str = Field(default="", alias="providerRef")
-    desired_state: InstanceDesiredState = Field(alias="desiredState")
-    phase: InstancePhase
-    lease_epoch: int = Field(alias="leaseEpoch")
-    spec: InstanceSpec
-    tunnel_base: str = Field(default="", alias="tunnelBase")
-    extra: dict[str, Any] = Field(default_factory=dict)
-    created_at: datetime = Field(alias="createdAt")
-    updated_at: datetime = Field(alias="updatedAt")
-
-    @field_validator("extra", mode="before")
-    @classmethod
-    def _coerce_extra(cls, value: Any) -> dict[str, Any]:
-        return {} if value is None else value
-
-
-class HostCapacity(HarnessModel):
-    """Live supervisor slot capacity snapshot."""
-
-    slots_total: int = Field(default=0, alias="slotsTotal")
-    slots_used: int = Field(default=0, alias="slotsUsed")
-    slots_warm: int = Field(default=0, alias="slotsWarm")
-    active_turns: int = Field(default=0, alias="activeTurns")
-    draining: bool = False
-    isolation_level: str | None = Field(default=None, alias="isolationLevel")
-    memory_available_bytes: int | None = Field(default=None, alias="memoryAvailableBytes")
-
-
-class HostInfo(HarnessModel):
-    """Fixed-container supervisor host returned by GET /v1/hosts."""
-
-    host_id: str = Field(alias="hostId")
-    base_url: str = Field(alias="baseUrl")
-    provider: str = ""
-    draining: bool = False
-    capacity: HostCapacity = Field(default_factory=HostCapacity)
-    memory_used_mib: int | None = Field(default=None, alias="memoryUsedMib")
-    memory_cap_mib: int | None = Field(default=None, alias="memoryCapMib")
-    last_heartbeat: datetime = Field(alias="lastHeartbeat")
-
-
-# ---------------------------------------------------------------------------
-# 7. Policies, Capabilities & Tickets
+# 6. Policies, Capabilities & Tickets
 # ---------------------------------------------------------------------------
 
 
@@ -399,3 +313,21 @@ class PolicyTicket(HarnessModel):
     ticket: str
     public_key: str = Field(alias="publicKey")
     claims: PolicyTicketClaims
+
+
+# ---------------------------------------------------------------------------
+# 7. Console Extension Navigation
+# ---------------------------------------------------------------------------
+
+
+class ConsoleModuleNav(HarnessModel):
+    """Console navigation entry registered by an embedded module."""
+
+    id: str
+    module: str
+    group: str = ""
+    label: str
+    path: str
+    icon: str = ""
+    admin_only: bool = Field(default=False, alias="adminOnly")
+    order: int = 0

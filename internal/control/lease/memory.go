@@ -7,14 +7,14 @@ import (
 	"sync"
 	"time"
 
-	"github.com/harness-sandbox/harness-sandbox/internal/pkg/clock"
+	"github.com/FusionSync/harness-control/internal/pkg/clock"
 )
 
 // ErrLockHeld is returned when a named lock is currently held by another caller.
 var ErrLockHeld = errors.New("lease: lock already held")
 
 // PreemptingStore is an optional extension to Store allowing coordinated
-// preemption (e.g. during sandbox drift after revoking the old pod) while
+// preemption (e.g. during failover after revoking the previous holder) while
 // strictly bumping Epoch.
 type PreemptingStore interface {
 	Store

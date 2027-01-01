@@ -1,12 +1,14 @@
 openapi: 3.1.0
 info:
-  title: harness-control v2 API
-  version: 2.0.0
+  title: harness-control API
+  version: 1.0.0
   description: >
-    Clean 6-table PostgreSQL 16 control plane API powered by Gin + GORM + goose/v3 +
-    go-redis/v9 + gorilla/websocket. Covers standalone Auth, Users & External Shadow Sync,
-    DeviceNet Nodes & Wire Protocol, Relays, Real Partitioned Connection Audit,
-    Fixed-Container Multi-Isolated Instances & Hosts, and the Extensible Policy Center.
+    Layer 1 connectivity control plane API backed by a 5-table PostgreSQL 16 schema
+    (users, nodes, relay_endpoints, connection_records, policy_rules) using Gin, GORM,
+    goose/v3, go-redis/v9, and gorilla/websocket. Covers standalone Auth, Users & External
+    Shadow Sync, DeviceNet Nodes & Wire Protocol, DERP/STUN/TURN Relays, Optional Tailscale
+    derper admission verification, Partitioned Connection Audit, Domain-Agnostic Policy
+    Center, and Console Extension Module Navigation.
 
 servers:
   - url: http://127.0.0.1:8080
@@ -31,11 +33,11 @@ paths:
           description: Redirect to /console/
   /console/{filepath}:
     get:
-      summary: Embedded web console static assets and SPA fallback
+      summary: Embedded web console static assets, SPA fallback, and /console/ext/{module}/* dispatch
       security: []
       responses:
         "200":
-          description: Console HTML or static asset
+          description: Console HTML, static asset, or embedded module page
   /healthz:
     get:
       summary: Liveness probe
@@ -52,6 +54,27 @@ paths:
           description: Ready
         "503":
           description: Not ready
+  /internal/derp/verify:
+    post:
+      summary: Optional Tailscale derper --verify-client-url admission callback (gated by HARNESS_CONTROL_DERP_VERIFY_ENABLED)
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DERPVerifyRequest"
+      responses:
+        "200":
+          description: Admission decision (Allow true only for registered active nodes)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DERPVerifyResponse"
+        "401":
+          description: Missing or invalid internal verify token
+        "404":
+          description: DERP client verification disabled
 
   # 1. Auth
   /v1/auth/setup-status:
@@ -253,15 +276,15 @@ paths:
   /client/devicenet/audit/report:
     $ref: "#/components/pathItems/MeshAuditReport"
 
-  # 4. Relays
+  # 4. Relays (DERP primary + STUN/TURN)
   /v1/relays:
     get:
-      summary: List STUN/TURN/Circuit-Relay endpoints
+      summary: List DERP, STUN, and TURN relay endpoints
       responses:
         "200":
           description: Relay list
     post:
-      summary: Create relay endpoint with encrypted auth_config (admin)
+      summary: Create relay endpoint with optional encrypted auth_config (admin)
       responses:
         "201":
           description: Relay created
@@ -303,106 +326,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ConnectionRecordView"
 
-  # 6. Instances & Hosts
-  /v1/instances:
-    get:
-      summary: List compute instances
-      responses:
-        "200":
-          description: Instance list
-    post:
-      summary: Create a compute instance (default provider=sandbox_slot)
-      responses:
-        "201":
-          description: Instance created
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/InstanceView"
-  /v1/instances/{id}:
-    get:
-      summary: Get instance detail
-      responses:
-        "200":
-          description: Instance detail
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/InstanceView"
-    delete:
-      summary: Destroy instance, sever proxy WS (1008), and archive associated node
-      responses:
-        "200":
-          description: Instance deleted
-  /v1/instances/{id}/start:
-    post:
-      summary: Start or wake instance with CAS lease_epoch fencing
-      responses:
-        "200":
-          description: Instance started
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/InstanceView"
-  /v1/instances/{id}/suspend:
-    post:
-      summary: Suspend running instance (keeps desired_state='running' for WakeHook)
-      responses:
-        "200":
-          description: Instance suspended
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/InstanceView"
-  /v1/instances/{id}/stop:
-    post:
-      summary: Stop instance (sets desired_state='stopped')
-      responses:
-        "200":
-          description: Instance stopped
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/InstanceView"
-  /v1/instances/{id}/proxy/{path}:
-    get:
-      summary: Data-plane HTTP/SSE/WebSocket reverse proxy (auto-wakes suspended instance)
-      responses:
-        "200":
-          description: Proxied response
-    post:
-      summary: Data-plane HTTP proxy
-      responses:
-        "200":
-          description: Proxied response
-  /v1/hosts:
-    get:
-      summary: List fixed-container supervisor hosts and live slot/memory usage
-      responses:
-        "200":
-          description: Host list
-  /v1/hosts/register:
-    post:
-      summary: Register fixed-container harness-supervisor host
-      responses:
-        "200":
-          description: Host registered
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/HostView"
-  /v1/hosts/heartbeat:
-    post:
-      summary: Report fixed-container supervisor live slots and memory headroom
-      responses:
-        "200":
-          description: Heartbeat recorded
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/HostView"
-
-  # 7. Policies
+  # 6. Policies & Capabilities
   /v1/policies:
     get:
       summary: List source-prioritized ACL policy rules
@@ -441,7 +365,7 @@ paths:
           description: Policy rule deleted
   /v1/policy/capabilities:
     get:
-      summary: List registered permission domains and capability dictionaries (core modules, extensions, and dynamic plugins)
+      summary: List registered permission domains and capability dictionaries
       responses:
         "200":
           description: Capability registry
@@ -480,6 +404,23 @@ paths:
         "403":
           description: No allowed actions in domain for target node
 
+  # 7. Console Extension Navigation
+  /v1/console/modules:
+    get:
+      summary: List console sidebar navigation entries registered by embedded modules
+      responses:
+        "200":
+          description: Console extension nav entries
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  modules:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/ConsoleModuleNav"
+
 components:
   securitySchemes:
     BearerAuth:
@@ -500,7 +441,7 @@ components:
                   $ref: "#/components/schemas/MeshChallengeResponse"
     MeshRegister:
       post:
-        summary: Register DeviceNet node with Ed25519 proof and optional instance_id backfill
+        summary: Register DeviceNet node with Ed25519 proof and receive signaling & DERP/ICE config
         responses:
           "200":
             description: Node registered
@@ -516,7 +457,7 @@ components:
             description: Endpoints updated
     MeshReady:
       post:
-        summary: Mark node ready (409 on stale boot_id) and flush held WakeHook signals
+        summary: Mark node ready (409 on stale boot_id) and notify OnReady hooks
         responses:
           "200":
             description: Ready acknowledged
@@ -542,7 +483,7 @@ components:
                   $ref: "#/components/schemas/MeshICEServersResponse"
     MeshSignal:
       post:
-        summary: Send signaling envelope (enforces policy_rules and triggers WakeHook on sleeping instance)
+        summary: Send signaling envelope (enforces policy_rules and invokes optional WakeHook for offline nodes)
         responses:
           "200":
             description: Delivered
@@ -551,7 +492,7 @@ components:
                 schema:
                   $ref: "#/components/schemas/MeshSignalResponse"
           "202":
-            description: Held while waking target instance
+            description: Held while embedded WakeHook activates target node
     MeshClose:
       post:
         summary: Close peer connection or mark node offline
@@ -631,7 +572,7 @@ components:
       properties:
         id: { type: string, format: uuid }
         name: { type: string }
-        kind: { type: string, enum: [stun, turn, relay] }
+        kind: { type: string, enum: [derp, stun, turn] }
         endpoint: { type: string }
         region: { type: string }
         hasAuthConfig: { type: boolean }
@@ -640,6 +581,17 @@ components:
         extra: { type: object }
         createdAt: { type: string, format: date-time }
         updatedAt: { type: string, format: date-time }
+    DERPVerifyRequest:
+      type: object
+      required: [NodePublic]
+      properties:
+        NodePublic: { type: string }
+        Source: { type: string }
+    DERPVerifyResponse:
+      type: object
+      required: [Allow]
+      properties:
+        Allow: { type: boolean }
     ConnectionRecordView:
       type: object
       properties:
@@ -651,58 +603,12 @@ components:
         dstNodeId: { type: string, format: uuid }
         dstOwnerId: { type: string, format: uuid }
         capability: { type: string }
-        pathKind: { type: string, enum: [p2p, turn, relay] }
+        pathKind: { type: string, enum: [lan, p2p, turn, derp, relay] }
         relayEndpoint: { type: string }
         rttMs: { type: integer }
         status: { type: string, enum: [active, closed, rejected] }
         closeReason: { type: string }
         endedAt: { type: string, format: date-time }
-    InstanceLimits:
-      type: object
-      properties:
-        cpu_milli: { type: integer }
-        memory_mib: { type: integer }
-        pids: { type: integer }
-    InstanceMount:
-      type: object
-      properties:
-        name: { type: string }
-        source: { type: string }
-        target: { type: string }
-        read_only: { type: boolean }
-    InstanceSpec:
-      type: object
-      properties:
-        limits: { $ref: "#/components/schemas/InstanceLimits" }
-        mounts: { type: array, items: { $ref: "#/components/schemas/InstanceMount" } }
-        idle_suspend_seconds: { type: integer }
-    InstanceView:
-      type: object
-      properties:
-        id: { type: string, format: uuid }
-        ownerId: { type: string, format: uuid }
-        nodeId: { type: string, format: uuid }
-        provider: { type: string, enum: [sandbox_slot, k8s_container, cloud_vm] }
-        providerRef: { type: string }
-        desiredState: { type: string, enum: [running, stopped] }
-        phase: { type: string, enum: [pending, running, suspended, stopped, error] }
-        leaseEpoch: { type: integer }
-        spec: { $ref: "#/components/schemas/InstanceSpec" }
-        tunnelBase: { type: string }
-        extra: { type: object }
-        createdAt: { type: string, format: date-time }
-        updatedAt: { type: string, format: date-time }
-    HostView:
-      type: object
-      properties:
-        hostId: { type: string }
-        baseUrl: { type: string }
-        provider: { type: string }
-        draining: { type: boolean }
-        capacity: { type: object }
-        memoryUsedMib: { type: integer }
-        memoryCapMib: { type: integer }
-        lastHeartbeat: { type: string, format: date-time }
     PolicyRuleView:
       type: object
       properties:
@@ -720,6 +626,17 @@ components:
         extra: { type: object }
         createdAt: { type: string, format: date-time }
         updatedAt: { type: string, format: date-time }
+    ConsoleModuleNav:
+      type: object
+      properties:
+        id: { type: string }
+        module: { type: string }
+        group: { type: string }
+        label: { type: string }
+        path: { type: string }
+        icon: { type: string }
+        adminOnly: { type: boolean }
+        order: { type: integer }
     MeshChallengeRequest:
       type: object
       properties:
@@ -735,7 +652,6 @@ components:
       type: object
       properties:
         terminal_id: { type: string }
-        instance_id: { type: string }
         device_net_id: { type: string }
         public_key: { type: string }
         nonce: { type: string }
@@ -746,6 +662,7 @@ components:
         hostname: { type: string }
         capabilities: { type: array, items: { type: string } }
         endpoints: { type: array, items: { type: string } }
+        extra: { type: object }
     MeshControlPlane:
       type: object
       properties:
@@ -762,6 +679,9 @@ components:
       type: object
       properties:
         id: { type: string }
+        kind: { type: string }
+        url: { type: string }
+        region: { type: string }
         multiaddrs: { type: array, items: { type: string } }
     MeshRegisterResponse:
       type: object

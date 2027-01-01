@@ -12,7 +12,6 @@ const NOW_ISO = '2026-01-15T12:00:00Z';
 const USER_ID = '01950000-0000-7000-8000-000000000001';
 const NODE_ID = '01950000-0000-7000-8000-000000000002';
 const RELAY_ID = '01950000-0000-7000-8000-000000000003';
-const INSTANCE_ID = '01950000-0000-7000-8000-000000000004';
 const POLICY_ID = '01950000-0000-7000-8000-000000000005';
 const CONN_ID = '01950000-0000-7000-8000-000000000006';
 
@@ -45,7 +44,7 @@ function sampleNode(status = 'active') {
     publicKey: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=',
     ownerId: USER_ID,
     displayName: 'Seattle Dev Box',
-    capabilities: ['terminal', 'files'],
+    capabilities: ['mesh-v1'],
     status,
     presence: 'online',
     bootId: 'boot-1',
@@ -60,12 +59,12 @@ function sampleNode(status = 'active') {
 function sampleRelay() {
   return {
     id: RELAY_ID,
-    name: 'us-west-turn',
-    kind: 'turn',
-    endpoint: 'turn:turn.example.com:3478',
-    region: 'us-west-2',
-    hasAuthConfig: true,
-    weight: 100,
+    name: 'dc-1-derp',
+    kind: 'derp',
+    endpoint: 'http://10.0.0.5/derp',
+    region: 'dc-1',
+    hasAuthConfig: false,
+    weight: 200,
     enabled: true,
     extra: {},
     createdAt: NOW_ISO,
@@ -82,34 +81,12 @@ function sampleConnection() {
     srcOwnerId: USER_ID,
     dstNodeId: NODE_ID,
     dstOwnerId: USER_ID,
-    capability: 'dsh',
-    pathKind: 'p2p',
-    relayEndpoint: '',
+    capability: 'mesh-v1',
+    pathKind: 'derp',
+    relayEndpoint: 'http://10.0.0.5/derp',
     rttMs: 12,
     status: 'active',
     closeReason: '',
-  };
-}
-
-function sampleInstance(phase = 'suspended') {
-  return {
-    id: INSTANCE_ID,
-    ownerId: USER_ID,
-    nodeId: NODE_ID,
-    provider: 'sandbox_slot',
-    providerRef: 'host-1:slot-0',
-    desiredState: 'running',
-    phase,
-    leaseEpoch: 2,
-    spec: {
-      limits: { cpu_milli: 2000, memory_mib: 2048, pids: 256 },
-      mounts: [],
-      idle_suspend_seconds: 1800,
-    },
-    tunnelBase: `http://control.example.com/v1/instances/${INSTANCE_ID}/proxy`,
-    extra: {},
-    createdAt: NOW_ISO,
-    updatedAt: NOW_ISO,
   };
 }
 
@@ -117,12 +94,12 @@ function samplePolicy(effect = 'allow') {
   return {
     id: POLICY_ID,
     source: 'admin',
-    domain: 'dsh',
+    domain: 'remote_files',
     subjectType: 'user',
     subjectId: USER_ID,
     resourceType: 'node',
     resourceId: NODE_ID,
-    action: 'route:sidebar/files/read',
+    action: 'files:read',
     effect,
     conditions: { readonly: true },
     extra: {},
@@ -139,7 +116,7 @@ test('dual ESM and CJS exports load cleanly', () => {
   assert.equal(typeof cjs.isHarnessAPIError, 'function');
 });
 
-test('covers all 7 API domains, query serialization, Accept-Language, and dynamic getToken', async () => {
+test('covers all L1 API domains, query serialization, Accept-Language, and dynamic getToken', async () => {
   const requests = [];
   let dynamicToken = 'tok-initial';
 
@@ -195,38 +172,6 @@ test('covers all 7 API domains, query serialization, Accept-Language, and dynami
     }
     if (method === 'POST' && p === '/v1/connections/report') return jsonResponse(sampleConnection(), 201);
 
-    if (method === 'GET' && p === '/v1/instances') return jsonResponse({ instances: [sampleInstance()] });
-    if (method === 'POST' && p === '/v1/instances') return jsonResponse(sampleInstance(), 201);
-    if (method === 'GET' && p === `/v1/instances/${INSTANCE_ID}`) return jsonResponse(sampleInstance());
-    if (method === 'POST' && p === `/v1/instances/${INSTANCE_ID}/start`) return jsonResponse(sampleInstance('running'));
-    if (method === 'POST' && p === `/v1/instances/${INSTANCE_ID}/suspend`) return jsonResponse(sampleInstance('suspended'));
-    if (method === 'POST' && p === `/v1/instances/${INSTANCE_ID}/stop`) return jsonResponse(sampleInstance('stopped'));
-    if (method === 'DELETE' && p === `/v1/instances/${INSTANCE_ID}`) return jsonResponse({ ok: true });
-    if (method === 'GET' && p === '/v1/hosts') {
-      return jsonResponse({
-        hosts: [
-          {
-            hostId: 'host-1',
-            baseUrl: 'http://127.0.0.1:9000',
-            provider: 'sandbox_slot',
-            draining: false,
-            capacity: { slotsTotal: 8, slotsUsed: 1, slotsWarm: 1, activeTurns: 0, draining: false },
-            lastHeartbeat: NOW_ISO,
-          },
-        ],
-      });
-    }
-    if (method === 'POST' && (p === '/v1/hosts/register' || p === '/v1/hosts/heartbeat')) {
-      return jsonResponse({
-        hostId: 'host-1',
-        baseUrl: 'http://127.0.0.1:9000',
-        provider: 'sandbox_slot',
-        draining: false,
-        capacity: { slotsTotal: 8, slotsUsed: 1, slotsWarm: 1, activeTurns: 0, draining: false },
-        lastHeartbeat: NOW_ISO,
-      });
-    }
-
     if (method === 'GET' && p === '/v1/policies') return jsonResponse({ policies: [samplePolicy()] });
     if (method === 'POST' && p === '/v1/policies') return jsonResponse(samplePolicy());
     if (method === 'PATCH' && p === `/v1/policies/${POLICY_ID}`) return jsonResponse(samplePolicy('deny'));
@@ -247,7 +192,12 @@ test('covers all 7 API domains, query serialization, Accept-Language, and dynami
       return jsonResponse({
         ticket: 'eyJ.ticket.sig',
         publicKey: 'cHVia2V5',
-        claims: { domain: 'dsh', node_id: NODE_ID, owner_id: USER_ID, is_owner: true, allow: ['*'] },
+        claims: { domain: 'remote_files', node_id: NODE_ID, owner_id: USER_ID, is_owner: true, allow: ['*'] },
+      });
+    }
+    if (method === 'GET' && p === '/v1/console/modules') {
+      return jsonResponse({
+        modules: [{ id: 'notes-home', module: 'notes', label: 'Notes', path: '/console/ext/notes/' }],
       });
     }
 
@@ -297,16 +247,16 @@ test('covers all 7 API domains, query serialization, Accept-Language, and dynami
   const pairExchangeReq = requests.find((r) => r.url.pathname === '/v1/pair/exchange');
   assert.equal(pairExchangeReq.headers.Authorization, undefined);
 
-  // Relays
-  assert.equal((await client.relays.list({ kind: 'turn', enabled: true })).length, 1);
-  assert.equal((await client.relays.create({ name: 'r', kind: 'turn', endpoint: 'turn:turn.example.com:3478' })).id, RELAY_ID);
+  // Relays (DERP primary + STUN/TURN)
+  assert.equal((await client.relays.list({ kind: 'derp', enabled: true })).length, 1);
+  assert.equal((await client.relays.create({ name: 'r', kind: 'derp', endpoint: 'http://10.0.0.5/derp' })).id, RELAY_ID);
   assert.equal((await client.relays.update(RELAY_ID, { enabled: false })).id, RELAY_ID);
   assert.equal((await client.relays.delete(RELAY_ID)).ok, true);
 
   // Connections
   const connRes = await client.connections.list({
     status: 'active',
-    pathKind: 'p2p',
+    pathKind: 'derp',
     nodeId: NODE_ID,
     from: new Date('2026-01-01T00:00:00Z'),
     limit: 10,
@@ -317,7 +267,8 @@ test('covers all 7 API domains, query serialization, Accept-Language, and dynami
       await client.connections.report({
         srcNodeId: NODE_ID,
         dstNodeId: NODE_ID,
-        pathKind: 'p2p',
+        pathKind: 'derp',
+        relayEndpoint: 'http://10.0.0.5/derp',
         status: 'active',
         rttMs: 12,
       })
@@ -325,43 +276,17 @@ test('covers all 7 API domains, query serialization, Accept-Language, and dynami
     12,
   );
 
-  // Instances & Hosts
-  assert.equal((await client.instances.list({ phase: 'suspended', provider: 'sandbox_slot' })).length, 1);
-  assert.equal((await client.instances.create({ provider: 'sandbox_slot', startNow: false })).id, INSTANCE_ID);
-  assert.equal((await client.instances.get(INSTANCE_ID)).id, INSTANCE_ID);
-  assert.equal((await client.instances.start(INSTANCE_ID)).phase, 'running');
-  assert.equal((await client.instances.suspend(INSTANCE_ID)).phase, 'suspended');
-  assert.equal((await client.instances.stop(INSTANCE_ID)).phase, 'stopped');
-  assert.equal((await client.instances.delete(INSTANCE_ID)).ok, true);
-  assert.equal(
-    client.instances.proxyUrl(INSTANCE_ID, '/api/ping'),
-    `http://control.example.com/v1/instances/${INSTANCE_ID}/proxy/api/ping`,
-  );
-  assert.equal(
-    client.instances.proxyUrl(INSTANCE_ID),
-    `http://control.example.com/v1/instances/${INSTANCE_ID}/proxy/`,
-  );
-  assert.equal((await client.instances.listHosts()).length, 1);
-  assert.equal(
-    (await client.instances.registerHost({ hostId: 'host-1', baseUrl: 'http://127.0.0.1:9000' })).hostId,
-    'host-1',
-  );
-  assert.equal(
-    (await client.instances.heartbeatHost({ hostId: 'host-1', memoryUsedMib: 512 })).hostId,
-    'host-1',
-  );
-
   // Policies (including PATCH explicit null clearing vs omitted keys)
-  assert.equal((await client.policies.list({ domain: 'dsh', source: 'admin' })).length, 1);
+  assert.equal((await client.policies.list({ domain: 'remote_files', source: 'admin' })).length, 1);
   assert.equal(
     (
       await client.policies.create({
-        domain: 'dsh',
+        domain: 'remote_files',
         subjectType: 'user',
         subjectId: USER_ID,
         resourceType: 'node',
         resourceId: NODE_ID,
-        action: 'route:sidebar/files/read',
+        action: 'files:read',
         effect: 'allow',
       })
     ).id,
@@ -390,7 +315,12 @@ test('covers all 7 API domains, query serialization, Accept-Language, and dynami
     ).domain,
     'ci',
   );
-  assert.equal((await client.policies.issueTicket({ nodeId: NODE_ID, domain: 'dsh' })).ticket, 'eyJ.ticket.sig');
+  assert.equal((await client.policies.issueTicket({ nodeId: NODE_ID, domain: 'remote_files' })).ticket, 'eyJ.ticket.sig');
+
+  // Console extension modules
+  const mods = await client.listConsoleModules();
+  assert.equal(mods.length, 1);
+  assert.equal(mods[0].module, 'notes');
 });
 
 test('maps non-2xx JSON and plain-text errors to HarnessAPIError', async () => {

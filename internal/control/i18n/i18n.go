@@ -33,8 +33,8 @@ var (
 )
 
 // Catalog wraps a go-i18n/v2 Bundle with thread-safe dynamic message registration
-// so pluggable extensions (such as the DSH extension) can register their own localized
-// catalogs without hardcoding extension strings in core i18n.
+// so embedded capability modules can register their own localized catalogs
+// without hardcoding module strings in core i18n.
 type Catalog struct {
 	mu     sync.RWMutex
 	bundle *goi18n.Bundle

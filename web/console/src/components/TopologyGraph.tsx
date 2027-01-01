@@ -84,7 +84,7 @@ export function TopologyGraph({
     for (const conn of activeConnections) {
       peerIds.add(conn.srcNodeId);
       peerIds.add(conn.dstNodeId);
-      if (conn.pathKind !== 'p2p' && conn.relayEndpoint) {
+      if (conn.pathKind !== 'p2p' && conn.pathKind !== 'lan' && conn.relayEndpoint) {
         relayEndpoints.add(conn.relayEndpoint);
       }
     }
@@ -169,7 +169,13 @@ export function TopologyGraph({
       const rttLabel = typeof conn.rttMs === 'number' ? `${conn.rttMs} ms` : '';
       const edgeLabel = [conn.pathKind.toUpperCase(), rttLabel].filter(Boolean).join(' · ');
       const strokeColor =
-        conn.pathKind === 'p2p' ? '#0f766e' : conn.pathKind === 'turn' ? '#2563eb' : '#64748b';
+        conn.pathKind === 'p2p' || conn.pathKind === 'lan'
+          ? '#0f766e'
+          : conn.pathKind === 'derp'
+            ? '#7c3aed'
+            : conn.pathKind === 'turn'
+              ? '#2563eb'
+              : '#64748b';
 
       const baseEdgeStyle = {
         line: {
@@ -205,7 +211,12 @@ export function TopologyGraph({
         },
       };
 
-      if (conn.pathKind !== 'p2p' && conn.relayEndpoint && relayEndpoints.has(conn.relayEndpoint)) {
+      if (
+        conn.pathKind !== 'p2p' &&
+        conn.pathKind !== 'lan' &&
+        conn.relayEndpoint &&
+        relayEndpoints.has(conn.relayEndpoint)
+      ) {
         graph.addEdge({
           source: `node:${conn.srcNodeId}`,
           target: `relay:${conn.relayEndpoint}`,

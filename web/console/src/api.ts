@@ -4,12 +4,8 @@ import type {
   AuthTokenResponse,
   CapabilityDefinition,
   ConnectionRecordView,
+  ConsoleModuleNav,
   DomainCapabilities,
-  HostView,
-  InstanceDesiredState,
-  InstanceProvider,
-  InstanceSpec,
-  InstanceView,
   NodeStatus,
   NodeView,
   PairingCodeResponse,
@@ -256,7 +252,7 @@ export const api = {
     });
   },
 
-  // 4. Relays
+  // 4. Relays (DERP primary + STUN/TURN)
   async listRelays(filter?: {
     kind?: RelayKind;
     region?: string;
@@ -334,65 +330,7 @@ export const api = {
     };
   },
 
-  // 6. Instances & Hosts
-  async listInstances(filter?: {
-    phase?: string;
-    provider?: string;
-    owner_id?: string;
-  }): Promise<InstanceView[]> {
-    const qs = buildQuery({
-      phase: filter?.phase,
-      provider: filter?.provider,
-      owner_id: filter?.owner_id,
-    });
-    const res = await request<{ instances: InstanceView[] }>(`/v1/instances${qs}`);
-    return res.instances ?? [];
-  },
-
-  createInstance(input: {
-    ownerId?: string;
-    nodeId?: string;
-    provider?: InstanceProvider;
-    desiredState?: InstanceDesiredState;
-    spec: InstanceSpec;
-    startNow?: boolean;
-  }): Promise<InstanceView> {
-    return request<InstanceView>('/v1/instances', {
-      method: 'POST',
-      body: input,
-    });
-  },
-
-  deleteInstance(id: string): Promise<{ ok: boolean }> {
-    return request<{ ok: boolean }>(`/v1/instances/${encodeURIComponent(id)}`, {
-      method: 'DELETE',
-    });
-  },
-
-  startInstance(id: string): Promise<InstanceView> {
-    return request<InstanceView>(`/v1/instances/${encodeURIComponent(id)}/start`, {
-      method: 'POST',
-    });
-  },
-
-  suspendInstance(id: string): Promise<InstanceView> {
-    return request<InstanceView>(`/v1/instances/${encodeURIComponent(id)}/suspend`, {
-      method: 'POST',
-    });
-  },
-
-  stopInstance(id: string): Promise<InstanceView> {
-    return request<InstanceView>(`/v1/instances/${encodeURIComponent(id)}/stop`, {
-      method: 'POST',
-    });
-  },
-
-  async listHosts(): Promise<HostView[]> {
-    const res = await request<{ hosts: HostView[] }>('/v1/hosts');
-    return res.hosts ?? [];
-  },
-
-  // 7. Policies & Capabilities
+  // 6. Policies & Capabilities
   async listPolicies(filter?: {
     domain?: string;
     source?: string;
@@ -472,5 +410,11 @@ export const api = {
       method: 'POST',
       body: input,
     });
+  },
+
+  // 7. Console Extension Modules
+  async listConsoleModules(): Promise<ConsoleModuleNav[]> {
+    const res = await request<{ modules: ConsoleModuleNav[] }>('/v1/console/modules');
+    return res.modules ?? [];
   },
 };

@@ -18,7 +18,6 @@ import { useTranslation } from 'react-i18next';
 import { api } from '../api';
 import type {
   DomainCapabilities,
-  InstanceView,
   NodeView,
   PolicyEffect,
   PolicyResourceType,
@@ -49,7 +48,6 @@ interface PolicyRuleModalProps {
   capabilities: DomainCapabilities[];
   users?: UserView[];
   nodes?: NodeView[];
-  instances?: InstanceView[];
   prefill?: PolicyRuleModalPrefill;
   editingRule?: PolicyRuleView | null;
   title?: string;
@@ -71,7 +69,6 @@ export function PolicyRuleModal({
   capabilities,
   users = [],
   nodes = [],
-  instances = [],
   prefill,
   editingRule = null,
   title,
@@ -205,7 +202,7 @@ export function PolicyRuleModal({
   };
 
   const handleResourceTypeChange = (val: string | null) => {
-    if (val !== 'node' && val !== 'instance' && val !== '*') return;
+    if (!val) return;
     setResourceType(val);
     if (val === '*') {
       setResourceId('*');
@@ -239,21 +236,11 @@ export function PolicyRuleModal({
       }
       return opts;
     }
-    if (resourceType === 'instance') {
-      const opts = instances.map((i) => ({
-        value: i.id,
-        label: `${i.id.slice(0, 8)} (${i.provider} / ${i.phase})`,
-      }));
-      if (isAdmin && !prefill?.lockResource) {
-        opts.unshift({ value: '*', label: t('policies.modal.anyInstanceOpt') });
-      }
-      if (resourceId && !opts.some((o) => o.value === resourceId)) {
-        opts.push({ value: resourceId, label: resourceId });
-      }
-      return opts;
+    if (resourceType === '*') {
+      return [{ value: '*', label: t('policies.modal.allResourcesOpt') }];
     }
-    return [{ value: '*', label: t('policies.modal.allResourcesOpt') }];
-  }, [resourceType, nodes, instances, isAdmin, prefill?.lockResource, resourceId, t]);
+    return [];
+  }, [resourceType, nodes, isAdmin, prefill?.lockResource, resourceId, t]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -449,8 +436,10 @@ export function PolicyRuleModal({
               disabled={Boolean(prefill?.lockResource)}
               data={[
                 { value: 'node', label: t('policies.modal.resourceNodeOpt') },
-                { value: 'instance', label: t('policies.modal.resourceInstanceOpt') },
                 ...(isAdmin ? [{ value: '*', label: t('policies.modal.resourceAllOpt') }] : []),
+                ...(resourceType !== 'node' && resourceType !== '*'
+                  ? [{ value: resourceType, label: resourceType }]
+                  : []),
               ]}
             />
             {resourceType === '*' ? (

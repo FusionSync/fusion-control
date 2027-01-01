@@ -16,13 +16,13 @@ import (
 	"gorm.io/datatypes"
 	"gorm.io/gorm"
 
-	"github.com/harness-sandbox/harness-sandbox/internal/control/auth"
-	"github.com/harness-sandbox/harness-sandbox/internal/control/lease"
-	"github.com/harness-sandbox/harness-sandbox/internal/control/policy"
-	"github.com/harness-sandbox/harness-sandbox/internal/control/signal"
-	"github.com/harness-sandbox/harness-sandbox/internal/control/store"
-	"github.com/harness-sandbox/harness-sandbox/internal/pkg/clock"
-	"github.com/harness-sandbox/harness-sandbox/pkg/sdk/meshv1"
+	"github.com/FusionSync/harness-control/internal/control/auth"
+	"github.com/FusionSync/harness-control/internal/control/lease"
+	"github.com/FusionSync/harness-control/internal/control/policy"
+	"github.com/FusionSync/harness-control/internal/control/signal"
+	"github.com/FusionSync/harness-control/internal/control/store"
+	"github.com/FusionSync/harness-control/internal/pkg/clock"
+	"github.com/FusionSync/harness-control/pkg/sdk/meshv1"
 )
 
 // Sentinel errors for Mesh / Node / Connection services.
@@ -51,8 +51,14 @@ type WakeResult struct {
 	Reason     string
 }
 
-// WakeHook is installed by the instance subsystem so dialing an offline node linked via
-// instances.node_id triggers sub-second Click-to-Wake without any DB FK.
+// OnRegisterEvent is emitted whenever a node completes /devicenet/register.
+type OnRegisterEvent struct {
+	Node  store.Node
+	Extra map[string]any
+}
+
+// WakeHook is an optional callback registered by an embedded module so dialing an
+// offline node can trigger asynchronous wake/activation without coupling L1 to higher layers.
 type WakeHook func(ctx context.Context, target store.Node, env signal.Envelope) (WakeResult, error)
 
 // NodeView combines persistent `nodes` columns with live Redis/memory presence metadata.
@@ -76,7 +82,6 @@ type NodeView struct {
 // RegisterInput is the decoded input for POST /v1/mesh/devicenet/register.
 type RegisterInput struct {
 	TerminalID   string
-	InstanceID   string // optional: auto-backfills instances.node_id = node.id (zero DB FK)
 	DeviceNetID  string
 	PublicKey    []byte
 	Nonce        []byte
@@ -87,6 +92,7 @@ type RegisterInput struct {
 	Hostname     string
 	Capabilities []string
 	Endpoints    []string
+	Extra        map[string]any
 }
 
 // ListNodesFilter filters GET /v1/nodes.
@@ -139,11 +145,12 @@ type Service struct {
 	hub      *signal.Hub
 	clk      clock.Clock
 
-	mu           sync.Mutex
-	challenges   map[string]challengeEntry // base64(nonce) -> entry
-	wakeHook     WakeHook
-	onArchive    func(ctx context.Context, node store.Node)
-	onReadyHooks []func(ctx context.Context, ev ReadyEvent)
+	mu              sync.Mutex
+	challenges      map[string]challengeEntry // base64(nonce) -> entry
+	wakeHook        WakeHook
+	onArchive       func(ctx context.Context, node store.Node)
+	onReadyHooks    []func(ctx context.Context, ev ReadyEvent)
+	onRegisterHooks []func(ctx context.Context, ev OnRegisterEvent)
 }
 
 // NewService constructs a mesh.Service.
@@ -182,6 +189,13 @@ func (s *Service) SetOnArchive(fn func(ctx context.Context, node store.Node)) {
 func (s *Service) OnReady(fn func(ctx context.Context, ev ReadyEvent)) {
 	s.mu.Lock()
 	s.onReadyHooks = append(s.onReadyHooks, fn)
+	s.mu.Unlock()
+}
+
+// OnRegister registers a callback invoked whenever a node completes /devicenet/register.
+func (s *Service) OnRegister(fn func(ctx context.Context, ev OnRegisterEvent)) {
+	s.mu.Lock()
+	s.onRegisterHooks = append(s.onRegisterHooks, fn)
 	s.mu.Unlock()
 }
 
@@ -228,8 +242,7 @@ func (s *Service) consumeChallenge(ownerID uuid.UUID, nonce []byte) error {
 
 // Register verifies the Ed25519 signature over a fresh challenge nonce, enforces
 // device_net_id == derive(public_key), creates or updates the active `nodes` record,
-// caches boot_id/endpoints in PresenceStore, and auto-backfills `instances.node_id`
-// when registering with an instance_id (zero DB FK!).
+// caches boot_id/endpoints in PresenceStore, and notifies OnRegister hooks.
 func (s *Service) Register(ctx context.Context, p auth.Principal, in RegisterInput) (store.Node, error) {
 	derivedID, rawPub, err := VerifyDeviceNetID(in.PublicKey, in.DeviceNetID)
 	if err != nil {
@@ -249,6 +262,9 @@ func (s *Service) Register(ctx context.Context, p auth.Principal, in RegisterInp
 	capsJSON, _ := json.Marshal(caps)
 
 	extraMap := map[string]any{}
+	for k, v := range in.Extra {
+		extraMap[k] = v
+	}
 	if in.TerminalID != "" {
 		extraMap["terminal_id"] = in.TerminalID
 	}
@@ -257,9 +273,6 @@ func (s *Service) Register(ctx context.Context, p auth.Principal, in RegisterInp
 	}
 	if in.Hostname != "" {
 		extraMap["hostname"] = in.Hostname
-	}
-	if in.InstanceID != "" {
-		extraMap["instance_id"] = in.InstanceID
 	}
 
 	var node store.Node
@@ -335,41 +348,20 @@ func (s *Service) Register(ctx context.Context, p auth.Principal, in RegisterInp
 		LastSeenAt: s.clk.Now().UTC(),
 	}, 5*time.Minute)
 
-	// Auto-backfill instances.node_id when instance_id (or terminal_id == instance UUID) is supplied.
-	instCandidate := strings.TrimSpace(in.InstanceID)
-	if instCandidate == "" {
-		instCandidate = strings.TrimSpace(in.TerminalID)
-	}
-	if instUUID, perr := uuid.Parse(instCandidate); perr == nil {
-		s.backfillInstanceNodeID(ctx, p, instUUID, node.ID)
+	s.mu.Lock()
+	regHooks := append([]func(context.Context, OnRegisterEvent){}, s.onRegisterHooks...)
+	s.mu.Unlock()
+	if len(regHooks) > 0 {
+		ev := OnRegisterEvent{Node: node, Extra: extraMap}
+		for _, fn := range regHooks {
+			fn(ctx, ev)
+		}
 	}
 
 	return node, nil
 }
 
-func (s *Service) backfillInstanceNodeID(ctx context.Context, p auth.Principal, instanceID, nodeID uuid.UUID) {
-	var inst store.Instance
-	if err := s.db.WithContext(ctx).First(&inst, "id = ?", instanceID).Error; err != nil {
-		return
-	}
-	if inst.OwnerID != p.UserID && !p.IsAdmin() {
-		return
-	}
-	if inst.NodeID != nil && *inst.NodeID == nodeID {
-		return
-	}
-	// Clear any previous instance pointing to this node_id (partial unique safety), then set.
-	_ = s.db.WithContext(ctx).Model(&store.Instance{}).
-		Where("node_id = ? AND id <> ?", nodeID, instanceID).
-		Update("node_id", nil).Error
-	_ = s.db.WithContext(ctx).Model(&inst).Updates(map[string]any{
-		"node_id":    nodeID,
-		"updated_by": p.UserID,
-		"updated_at": s.clk.Now().UTC(),
-	}).Error
-}
-
-// ResolveNode locates an active node by UUID, device_net_id, extra.terminal_id, or linked instance UUID.
+// ResolveNode locates an active node by UUID, device_net_id, or extra.terminal_id.
 func (s *Service) ResolveNode(ctx context.Context, identifier string) (store.Node, error) {
 	idStr := strings.TrimSpace(identifier)
 	if idStr == "" {
@@ -379,13 +371,6 @@ func (s *Service) ResolveNode(ctx context.Context, identifier string) (store.Nod
 	if uid, err := uuid.Parse(idStr); err == nil {
 		if err := s.db.WithContext(ctx).First(&node, "id = ?", uid).Error; err == nil {
 			return node, nil
-		}
-		// Fallback: check if identifier is an instance UUID linked to a node_id.
-		var inst store.Instance
-		if err := s.db.WithContext(ctx).First(&inst, "id = ?", uid).Error; err == nil && inst.NodeID != nil {
-			if err := s.db.WithContext(ctx).First(&node, "id = ?", *inst.NodeID).Error; err == nil {
-				return node, nil
-			}
 		}
 	}
 	if err := s.db.WithContext(ctx).Where("device_net_id = ?", idStr).First(&node).Error; err == nil {
@@ -399,12 +384,42 @@ func (s *Service) ResolveNode(ctx context.Context, identifier string) (store.Nod
 			if tid, _ := em["terminal_id"].(string); tid == idStr {
 				return c, nil
 			}
-			if iid, _ := em["instance_id"].(string); iid == idStr {
-				return c, nil
-			}
 		}
 	}
 	return store.Node{}, ErrNodeNotFound
+}
+
+// VerifyDERPClient checks whether a Tailscale derper NodePublic key belongs to a
+// registered, active node. Fail-closed: malformed, unknown, or archived keys return false.
+//
+// Supported match modes:
+//   - "extra_only": matches only nodes.extra["derp_node_key"] (normalized hex or nodekey:<hex>).
+//   - "extra_or_pubkey" (default): matches nodes.extra["derp_node_key"] first, then falls back
+//     to direct 32-byte nodes.public_key comparison.
+func (s *Service) VerifyDERPClient(ctx context.Context, nodePublic, matchMode string) (bool, error) {
+	normHex, rawKey, ok := normalizeDERPNodePublic(nodePublic)
+	if !ok {
+		return false, nil
+	}
+
+	var activeNodes []store.Node
+	if err := s.db.WithContext(ctx).Where("status = ?", store.NodeStatusActive).Find(&activeNodes).Error; err != nil {
+		return false, err
+	}
+
+	allowPubKeyFallback := matchMode == "" || matchMode == "extra_or_pubkey"
+	for _, n := range activeNodes {
+		em := n.ExtraMap()
+		if rawExtra, exists := em["derp_node_key"].(string); exists && strings.TrimSpace(rawExtra) != "" {
+			if extraHex, _, valid := normalizeDERPNodePublic(rawExtra); valid && extraHex == normHex {
+				return true, nil
+			}
+		}
+		if allowPubKeyFallback && len(rawKey) == 32 && len(n.PublicKey) == 32 && string(n.PublicKey) == string(rawKey) {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // UpdateEndpoints updates cached multiaddr endpoints if boot_id matches.
@@ -793,7 +808,11 @@ func (s *Service) RecordConnection(ctx context.Context, in ConnectionReportInput
 	if in.PathKind == "" {
 		in.PathKind = store.PathKindP2P
 	}
-	if in.PathKind != store.PathKindP2P && in.PathKind != store.PathKindTURN && in.PathKind != store.PathKindRelay {
+	if in.PathKind != store.PathKindLAN &&
+		in.PathKind != store.PathKindP2P &&
+		in.PathKind != store.PathKindTURN &&
+		in.PathKind != store.PathKindDERP &&
+		in.PathKind != store.PathKindRelay {
 		return store.ConnectionRecord{}, fmt.Errorf("%w: invalid path_kind %q", ErrInvalidInput, in.PathKind)
 	}
 	if in.Status == "" {

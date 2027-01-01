@@ -1,3 +1,4 @@
+import { useEffect, useMemo, useState } from 'react';
 import { Outlet, useLocation, useNavigate } from 'react-router-dom';
 import {
   AppShell,
@@ -14,14 +15,12 @@ import {
 import {
   Activity,
   BookOpen,
-  Box as BoxIcon,
   Check,
   ChevronsUpDown,
-  Cpu,
   GitBranch,
-  HardDrive,
   LogOut,
   Network,
+  Puzzle,
   Radio,
   Server,
   Shield,
@@ -31,8 +30,10 @@ import {
   Users,
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import { api } from '../api';
 import { useAuth } from '../auth';
 import { getCurrentLocale, type SupportedLocale } from '../i18n';
+import type { ConsoleModuleNav } from '../types';
 
 interface NavChild {
   labelKey: string;
@@ -58,14 +59,6 @@ const ADMIN_GROUPS: NavGroup[] = [
     ],
   },
   {
-    labelKey: 'nav.compute',
-    icon: Cpu,
-    children: [
-      { labelKey: 'nav.instances', path: '/compute/instances', icon: BoxIcon },
-      { labelKey: 'nav.hosts', path: '/compute/hosts', icon: HardDrive },
-    ],
-  },
-  {
     labelKey: 'nav.access',
     icon: Shield,
     children: [
@@ -77,7 +70,6 @@ const ADMIN_GROUPS: NavGroup[] = [
 
 const MEMBER_NAV: NavChild[] = [
   { labelKey: 'nav.myNodes', path: '/nodes', icon: Server },
-  { labelKey: 'nav.myInstances', path: '/compute/instances', icon: BoxIcon },
   { labelKey: 'nav.account', path: '/account', icon: UserIcon },
 ];
 
@@ -95,6 +87,34 @@ export function ConsoleLayout() {
   const { user, signOut } = useAuth();
   const location = useLocation();
   const navigate = useNavigate();
+
+  const [extModules, setExtModules] = useState<ConsoleModuleNav[]>([]);
+
+  useEffect(() => {
+    let active = true;
+    api
+      .listConsoleModules()
+      .then((mods) => {
+        if (active) setExtModules(mods);
+      })
+      .catch(() => {
+        if (active) setExtModules([]);
+      });
+    return () => {
+      active = false;
+    };
+  }, [user?.id, user?.platformRole]);
+
+  const groupedExtModules = useMemo(() => {
+    const groups = new Map<string, ConsoleModuleNav[]>();
+    for (const mod of extModules) {
+      const grp = mod.group?.trim() || t('nav.extensions');
+      const existing = groups.get(grp) ?? [];
+      existing.push(mod);
+      groups.set(grp, existing);
+    }
+    return Array.from(groups.entries());
+  }, [extModules, t]);
 
   const isAdmin = user?.platformRole === 'admin';
   const currentLocale = getCurrentLocale();
@@ -130,6 +150,47 @@ export function ConsoleLayout() {
       backgroundColor: active ? '#e2e8f0' : 'transparent',
     },
   });
+
+  const renderExtGroups = () =>
+    groupedExtModules.map(([groupName, entries]) => (
+      <NavLink
+        key={`ext-group:${groupName}`}
+        label={groupName}
+        leftSection={<Puzzle size={14} strokeWidth={1.8} color="#64748b" />}
+        defaultOpened
+        childrenOffset={16}
+        styles={{
+          root: {
+            borderRadius: 6,
+            padding: '6px 10px',
+            fontWeight: 600,
+            fontSize: 12,
+            color: '#334155',
+          },
+          children: {
+            paddingTop: 2,
+            paddingBottom: 4,
+          },
+        }}
+      >
+        <Stack gap={2}>
+          {entries.map((mod) => {
+            const target = `/modules/${encodeURIComponent(mod.id)}`;
+            const active = isPathActive(target);
+            return (
+              <NavLink
+                key={mod.id}
+                label={mod.label}
+                leftSection={<Puzzle size={14} strokeWidth={1.8} />}
+                active={active}
+                onClick={() => navigate(target)}
+                styles={leafStyles(active)}
+              />
+            );
+          })}
+        </Stack>
+      </NavLink>
+    ));
 
   return (
     <AppShell
@@ -216,6 +277,8 @@ export function ConsoleLayout() {
                 );
               })}
 
+              {groupedExtModules.length > 0 && renderExtGroups()}
+
               <Divider my={4} color="#e2e8f0" />
 
               <NavLink
@@ -242,6 +305,12 @@ export function ConsoleLayout() {
                   />
                 );
               })}
+              {groupedExtModules.length > 0 && (
+                <>
+                  <Divider my={4} color="#e2e8f0" />
+                  {renderExtGroups()}
+                </>
+              )}
             </Stack>
           )}
         </AppShell.Section>

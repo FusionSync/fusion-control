@@ -30,7 +30,7 @@ func openTestDB(t *testing.T) *DB {
 	return db
 }
 
-func TestGooseMigrationsAnd6TableConstraints(t *testing.T) {
+func TestGooseMigrationsAnd5TableConstraints(t *testing.T) {
 	db := openTestDB(t)
 	g := db.GORM
 
@@ -79,7 +79,7 @@ func TestGooseMigrationsAnd6TableConstraints(t *testing.T) {
 		PublicKey:    pub,
 		OwnerID:      localUser.ID,
 		DisplayName:  "Test Node",
-		Capabilities: datatypes.JSON([]byte(`["dsh-v2"]`)),
+		Capabilities: datatypes.JSON([]byte(`["mesh-v1"]`)),
 		Status:       NodeStatusActive,
 	}
 	if err := g.Create(&node).Error; err != nil {
@@ -98,7 +98,19 @@ func TestGooseMigrationsAnd6TableConstraints(t *testing.T) {
 		t.Fatalf("archive node: %v", err)
 	}
 
-	// 3. relay_endpoints: encrypted auth_config roundtrip
+	// 3. relay_endpoints: DERP primary kind + TURN encrypted auth_config roundtrip + invalid kind fails
+	derpRelay := RelayEndpoint{
+		Name:     "Primary DERP",
+		Kind:     RelayKindDERP,
+		Endpoint: "http://10.0.0.5/derp-" + NewUUIDv7().String()[:8],
+		Region:   "dc-1",
+		Weight:   200,
+		Enabled:  true,
+	}
+	if err := g.Create(&derpRelay).Error; err != nil {
+		t.Fatalf("create derp relay: %v", err)
+	}
+
 	cipher, err := NewAuthConfigCipher([]byte("test-key"))
 	if err != nil {
 		t.Fatal(err)
@@ -108,7 +120,7 @@ func TestGooseMigrationsAnd6TableConstraints(t *testing.T) {
 		t.Fatal(err)
 	}
 	relay := RelayEndpoint{
-		Name:       "Primary TURN",
+		Name:       "Secondary TURN",
 		Kind:       RelayKindTURN,
 		Endpoint:   "turn:turn-" + NewUUIDv7().String()[:8] + ".example.com:3478",
 		Region:     "us-east",
@@ -117,65 +129,50 @@ func TestGooseMigrationsAnd6TableConstraints(t *testing.T) {
 		Enabled:    true,
 	}
 	if err := g.Create(&relay).Error; err != nil {
-		t.Fatalf("create relay: %v", err)
+		t.Fatalf("create turn relay: %v", err)
 	}
 	dec, err := cipher.Decrypt(relay.AuthConfig)
 	if err != nil || string(dec) != `{"secret":"turn-secret"}` {
 		t.Fatalf("decrypt auth_config failed: %q err=%v", string(dec), err)
 	}
 
-	// 4. connection_records: partitioned insert & query
+	badRelay := RelayEndpoint{
+		Name:     "Invalid Kind",
+		Kind:     "invalid_kind",
+		Endpoint: "http://10.0.0.5/bad-" + NewUUIDv7().String()[:8],
+	}
+	if err := g.Create(&badRelay).Error; err == nil {
+		t.Fatal("expected CHECK constraint failure for unsupported relay kind")
+	}
+
+	// 4. connection_records: partitioned insert & query (supports derp, p2p, lan, turn, relay)
 	rtt := 12
 	connRec := ConnectionRecord{
-		StartedAt:    time.Now().UTC(),
-		ConnectionID: "conn-" + NewUUIDv7().String(),
-		SrcNodeID:    node.ID,
-		SrcOwnerID:   localUser.ID,
-		DstNodeID:    node.ID,
-		DstOwnerID:   localUser.ID,
-		Capability:   "dsh-v2",
-		PathKind:     PathKindP2P,
-		RTTMs:        &rtt,
-		Status:       ConnStatusActive,
+		StartedAt:     time.Now().UTC(),
+		ConnectionID:  "conn-" + NewUUIDv7().String(),
+		SrcNodeID:     node.ID,
+		SrcOwnerID:    localUser.ID,
+		DstNodeID:     node.ID,
+		DstOwnerID:    localUser.ID,
+		Capability:    "mesh-v1",
+		PathKind:      PathKindDERP,
+		RelayEndpoint: derpRelay.Endpoint,
+		RTTMs:         &rtt,
+		Status:        ConnStatusActive,
 	}
 	if err := g.Create(&connRec).Error; err != nil {
 		t.Fatalf("create connection record: %v", err)
 	}
 
-	// 5. instances: zero FK to nodes — can link any node_id or nil, partial unique enforces 1:1 non-null.
-	inst := Instance{
-		OwnerID:      localUser.ID,
-		NodeID:       &node.ID,
-		Provider:     ProviderSandboxSlot,
-		ProviderRef:  "sup-01/slot_0",
-		DesiredState: DesiredRunning,
-		Phase:        PhaseRunning,
-		LeaseEpoch:   1,
-	}
-	if err := g.Create(&inst).Error; err != nil {
-		t.Fatalf("create instance: %v", err)
-	}
-	// Duplicate non-null node_id MUST fail partial unique index!
-	dupInst := Instance{
-		OwnerID:      localUser.ID,
-		NodeID:       &node.ID,
-		Provider:     ProviderSandboxSlot,
-		DesiredState: DesiredRunning,
-		Phase:        PhasePending,
-	}
-	if err := g.Create(&dupInst).Error; err == nil {
-		t.Fatal("expected partial unique index violation for duplicate instances.node_id")
-	}
-
-	// 6. policy_rules: open domain/action strings (e.g. dsh + route:terminal/*) + 7-col unique index.
+	// 5. policy_rules: open domain/action strings + 7-col unique index.
 	rule := PolicyRule{
 		Source:       PolicySourceAdmin,
-		Domain:       "dsh",
+		Domain:       "custom_app",
 		SubjectType:  PolicySubjectUser,
 		SubjectID:    goodExtUser.ID.String(),
 		ResourceType: PolicyResourceNode,
 		ResourceID:   node.ID.String(),
-		Action:       "route:terminal/*",
+		Action:       "route:shell/*",
 		Effect:       PolicyEffectDeny,
 		Conditions:   datatypes.JSON([]byte(`{"readonly":true}`)),
 	}

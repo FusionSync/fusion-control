@@ -9,7 +9,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
-	"github.com/harness-sandbox/harness-sandbox/internal/control/console"
+	"github.com/FusionSync/harness-control/internal/control/console"
 )
 
 func TestConsoleMountAndSPAFallback(t *testing.T) {
@@ -51,11 +51,10 @@ func TestConsoleMountAndSPAFallback(t *testing.T) {
 		"/console/mesh/connections",
 		"/console/mesh/topology",
 		"/console/mesh/relays",
-		"/console/compute/instances",
-		"/console/compute/hosts",
 		"/console/access/policies",
 		"/console/access/capabilities",
 		"/console/users",
+		"/console/account",
 		"/console/login",
 	} {
 		w = httptest.NewRecorder()

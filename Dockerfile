@@ -2,12 +2,12 @@
 # Lightweight multi-stage image for harness-control (single static Go binary).
 #
 # Build default alpine target (includes ca-certificates & wget for Compose healthchecks):
-#   docker build -f runtime/base/Dockerfile.control -t harness-sandbox/harness-control:local .
+#   docker build -t fusionsync/harness-control:local .
 # Build minimal zero-shell distroless target (recommended for Kubernetes production):
-#   docker build -f runtime/base/Dockerfile.control --target distroless -t harness-sandbox/harness-control:distroless .
+#   docker build --target distroless -t fusionsync/harness-control:distroless .
 
 # -----------------------------------------------------------------------------
-# Stage 1: Static Go build (pure Go 1.23 stdlib, CGO_ENABLED=0)
+# Stage 1: Static Go build (Go 1.23, CGO_ENABLED=0)
 # -----------------------------------------------------------------------------
 FROM golang:1.23-alpine AS go-builder
 
@@ -43,8 +43,8 @@ ENTRYPOINT ["/usr/local/bin/harness-control"]
 FROM alpine:3.21 AS runtime
 
 RUN apk add --no-cache ca-certificates tzdata && \
-    addgroup -g 1000 sandbox && \
-    adduser -D -u 1000 -G sandbox sandbox && \
+    addgroup -g 1000 harness && \
+    adduser -D -u 1000 -G harness harness && \
     find / -xdev -perm /6000 -type f -exec chmod a-s {} +
 
 COPY --from=go-builder /out/harness-control /usr/local/bin/harness-control

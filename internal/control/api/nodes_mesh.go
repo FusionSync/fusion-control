@@ -10,8 +10,8 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 
-	"github.com/harness-sandbox/harness-sandbox/internal/control/mesh"
-	"github.com/harness-sandbox/harness-sandbox/pkg/sdk/meshv1"
+	"github.com/FusionSync/harness-control/internal/control/mesh"
+	"github.com/FusionSync/harness-control/pkg/sdk/meshv1"
 )
 
 // -----------------------------------------------------------------------------
@@ -126,10 +126,7 @@ func (s *Server) handleMeshChallenge(c *gin.Context) {
 
 func (s *Server) handleMeshRegister(c *gin.Context) {
 	p := mustPrincipal(c)
-	var req struct {
-		meshv1.RegisterRequest
-		InstanceID string `json:"instance_id,omitempty"`
-	}
+	var req meshv1.RegisterRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		writeErr(c, http.StatusBadRequest, "bad_request", "invalid json")
 		return
@@ -152,7 +149,6 @@ func (s *Server) handleMeshRegister(c *gin.Context) {
 
 	node, err := s.deps.Mesh.Register(c.Request.Context(), p, mesh.RegisterInput{
 		TerminalID:   req.TerminalID,
-		InstanceID:   req.InstanceID,
 		DeviceNetID:  req.DeviceNetID,
 		PublicKey:    pubKey,
 		Nonce:        nonce,
@@ -163,6 +159,7 @@ func (s *Server) handleMeshRegister(c *gin.Context) {
 		Hostname:     req.Hostname,
 		Capabilities: req.Capabilities,
 		Endpoints:    req.Endpoints,
+		Extra:        req.Extra,
 	})
 	if err != nil {
 		mapDomainErr(c, err)

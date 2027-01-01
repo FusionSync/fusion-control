@@ -9,32 +9,21 @@ out/
 *.out
 coverage.*
 
-# Go workspace / vendoring (not used; standard library only)
+# Go workspace / vendoring
 go.work
 go.work.sum
 vendor/
 
-# Node (packages/harness-mesh/*, sdks/node/*)
+# Node (web/console, sdks/node)
 node_modules/
 *.tsbuildinfo
-packages/harness-mesh/*/lib/
 
-# Python (sdks/python/*)
+# Python (sdks/python)
 __pycache__/
 *.py[cod]
 *.egg-info/
 .pytest_cache/
 .venv/
-
-# Helm
-deploy/helm/**/charts/*.tgz
-deploy/helm/**/Chart.lock
-
-# Overlay / runtime artifacts
-artifacts/cache/
-artifacts/downloads/
-*.tar.gz
-*.dsh-plugin.zip
 
 # Secrets and local env
 .env

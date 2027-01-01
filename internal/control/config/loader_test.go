@@ -13,33 +13,62 @@ func TestDefaultsAndValidate(t *testing.T) {
 	if cfg.DB.Driver != "sqlite" {
 		t.Fatalf("expected default sqlite driver, got %q", cfg.DB.Driver)
 	}
-	if !cfg.EnableDSHExtension {
-		t.Fatal("expected EnableDSHExtension default to be true")
+	if cfg.DERP.VerifyEnabled {
+		t.Fatal("expected DERP.VerifyEnabled default to be false")
+	}
+	if cfg.DERP.VerifyMatchMode != DERPVerifyModeExtraOrPubkey {
+		t.Fatalf("expected default DERP verify match mode %q, got %q", DERPVerifyModeExtraOrPubkey, cfg.DERP.VerifyMatchMode)
 	}
 }
 
-func TestLoadFromDSHExtensionToggle(t *testing.T) {
+func TestLoadFromDERPVerifySettings(t *testing.T) {
 	cfg, err := LoadFrom(func(k string) (string, bool) {
-		if k == "HARNESS_ENABLE_DSH_EXTENSION" {
-			return "false", true
+		switch k {
+		case "HARNESS_CONTROL_DERP_VERIFY_ENABLED":
+			return "true", true
+		case "HARNESS_CONTROL_DERP_VERIFY_TOKEN":
+			return "internal-secret", true
+		case "HARNESS_CONTROL_DERP_VERIFY_MODE":
+			return "extra_only", true
+		case "HARNESS_CONTROL_DERP_URLS":
+			return "http://10.0.0.5/derp,https://relay.example.com/derp", true
 		}
 		return "", false
 	})
 	if err != nil {
-		t.Fatalf("LoadFrom(HARNESS_ENABLE_DSH_EXTENSION=false): %v", err)
+		t.Fatalf("LoadFrom DERP settings: %v", err)
 	}
-	if cfg.EnableDSHExtension {
-		t.Fatal("expected EnableDSHExtension=false")
+	if !cfg.DERP.VerifyEnabled {
+		t.Fatal("expected DERP.VerifyEnabled=true")
+	}
+	if cfg.DERP.VerifyToken != "internal-secret" {
+		t.Fatalf("unexpected DERP.VerifyToken: %q", cfg.DERP.VerifyToken)
+	}
+	if cfg.DERP.VerifyMatchMode != DERPVerifyModeExtraOnly {
+		t.Fatalf("unexpected DERP.VerifyMatchMode: %q", cfg.DERP.VerifyMatchMode)
+	}
+	if len(cfg.Relays.DERPURLs) != 2 || cfg.Relays.DERPURLs[0] != "http://10.0.0.5/derp" {
+		t.Fatalf("unexpected Relays.DERPURLs: %+v", cfg.Relays.DERPURLs)
 	}
 
 	_, err = LoadFrom(func(k string) (string, bool) {
-		if k == "HARNESS_ENABLE_DSH_EXTENSION" {
+		if k == "HARNESS_CONTROL_DERP_VERIFY_ENABLED" {
 			return "not-a-bool", true
 		}
 		return "", false
 	})
 	if err == nil {
-		t.Fatal("expected error for invalid HARNESS_ENABLE_DSH_EXTENSION")
+		t.Fatal("expected error for invalid HARNESS_CONTROL_DERP_VERIFY_ENABLED")
+	}
+
+	_, err = LoadFrom(func(k string) (string, bool) {
+		if k == "HARNESS_CONTROL_DERP_VERIFY_MODE" {
+			return "unknown_mode", true
+		}
+		return "", false
+	})
+	if err == nil {
+		t.Fatal("expected error for invalid HARNESS_CONTROL_DERP_VERIFY_MODE")
 	}
 }
 

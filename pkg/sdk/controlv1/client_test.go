@@ -8,19 +8,18 @@ import (
 	"testing"
 )
 
-func TestHTTPClientV2Routes(t *testing.T) {
+func TestHTTPClientV1Routes(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch {
-		case r.Method == http.MethodPost && r.URL.Path == RouteInstances:
-			w.WriteHeader(http.StatusCreated)
-			_ = json.NewEncoder(w).Encode(InstanceView{ID: "inst-1", Provider: "sandbox_slot", Phase: "suspended", LeaseEpoch: 1})
-		case r.Method == http.MethodPost && r.URL.Path == "/v1/instances/inst-1/start":
-			_ = json.NewEncoder(w).Encode(InstanceView{ID: "inst-1", Provider: "sandbox_slot", Phase: "running", LeaseEpoch: 2})
 		case r.Method == http.MethodGet && r.URL.Path == RouteNodes:
 			_ = json.NewEncoder(w).Encode(map[string]any{"nodes": []NodeView{{ID: "node-1", Status: "active"}}})
 		case r.Method == http.MethodPost && r.URL.Path == "/v1/nodes/node-1/archive":
 			_ = json.NewEncoder(w).Encode(NodeView{ID: "node-1", Status: "archived"})
+		case r.Method == http.MethodGet && r.URL.Path == RouteRelays:
+			_ = json.NewEncoder(w).Encode(map[string]any{"relays": []RelayView{{ID: "rel-1", Kind: "derp", Endpoint: "http://10.0.0.5/derp"}}})
+		case r.Method == http.MethodGet && r.URL.Path == RouteConsoleModules:
+			_ = json.NewEncoder(w).Encode(map[string]any{"modules": []ConsoleModuleNav{{ID: "toy-home", Module: "toy", Label: "Toy", Path: "/console/ext/toy/"}}})
 		default:
 			w.WriteHeader(http.StatusNotFound)
 			_, _ = w.Write([]byte(`{"code":"not_found","message":"nope"}`))
@@ -31,14 +30,6 @@ func TestHTTPClientV2Routes(t *testing.T) {
 	c := NewHTTPClient(srv.URL, WithBearerToken("tok"))
 	ctx := context.Background()
 
-	inst, err := c.CreateInstance(ctx, CreateInstanceRequest{Provider: "sandbox_slot"})
-	if err != nil || inst.ID != "inst-1" {
-		t.Fatalf("CreateInstance: %+v err=%v", inst, err)
-	}
-	started, err := c.StartInstance(ctx, "inst-1")
-	if err != nil || started.Phase != "running" || started.LeaseEpoch != 2 {
-		t.Fatalf("StartInstance: %+v err=%v", started, err)
-	}
 	nodes, err := c.ListNodes(ctx)
 	if err != nil || len(nodes) != 1 || nodes[0].ID != "node-1" {
 		t.Fatalf("ListNodes: %+v err=%v", nodes, err)
@@ -47,7 +38,12 @@ func TestHTTPClientV2Routes(t *testing.T) {
 	if err != nil || archived.Status != "archived" {
 		t.Fatalf("ArchiveNode: %+v err=%v", archived, err)
 	}
-	if got := c.TunnelBase("inst-1"); got != srv.URL+"/v1/instances/inst-1/proxy" {
-		t.Fatalf("unexpected TunnelBase: %s", got)
+	relays, err := c.ListRelays(ctx)
+	if err != nil || len(relays) != 1 || relays[0].Kind != "derp" {
+		t.Fatalf("ListRelays: %+v err=%v", relays, err)
+	}
+	mods, err := c.ListConsoleModules(ctx)
+	if err != nil || len(mods) != 1 || mods[0].Module != "toy" {
+		t.Fatalf("ListConsoleModules: %+v err=%v", mods, err)
 	}
 }

@@ -11,10 +11,10 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 
-	"github.com/harness-sandbox/harness-sandbox/internal/control/auth"
-	ctli18n "github.com/harness-sandbox/harness-sandbox/internal/control/i18n"
-	"github.com/harness-sandbox/harness-sandbox/internal/control/policy"
-	"github.com/harness-sandbox/harness-sandbox/internal/control/store"
+	"github.com/FusionSync/harness-control/internal/control/auth"
+	ctli18n "github.com/FusionSync/harness-control/internal/control/i18n"
+	"github.com/FusionSync/harness-control/internal/control/policy"
+	"github.com/FusionSync/harness-control/internal/control/store"
 )
 
 // -----------------------------------------------------------------------------
@@ -53,7 +53,7 @@ type upsertPolicyRequest struct {
 	Domain       string         `json:"domain" validate:"required,min=1,max=64"`
 	SubjectType  string         `json:"subjectType" validate:"required,oneof=user any"`
 	SubjectID    string         `json:"subjectId" validate:"required,min=1,max=128"`
-	ResourceType string         `json:"resourceType" validate:"required,oneof=node instance *"`
+	ResourceType string         `json:"resourceType" validate:"required,min=1,max=32"`
 	ResourceID   string         `json:"resourceId" validate:"required,min=1,max=128"`
 	Action       string         `json:"action" validate:"required,min=1,max=128"`
 	Effect       string         `json:"effect" validate:"required,oneof=allow deny"`
@@ -78,7 +78,7 @@ func (s *Server) handleUpsertPolicy(c *gin.Context) {
 		src = callerMaxPolicySource(p)
 	}
 
-	// Non-admin callers creating owner rules must own the specific target node or instance.
+	// Non-admin callers creating owner rules must own the specific target resource.
 	if !p.IsAdmin() {
 		if !s.verifyOwnerPolicyResource(c, p, req.ResourceType, req.ResourceID) {
 			return
@@ -150,7 +150,7 @@ type updatePolicyRequest struct {
 	Domain       *string         `json:"domain" validate:"omitempty,min=1,max=64"`
 	SubjectType  *string         `json:"subjectType" validate:"omitempty,oneof=user any"`
 	SubjectID    *string         `json:"subjectId" validate:"omitempty,min=1,max=128"`
-	ResourceType *string         `json:"resourceType" validate:"omitempty,oneof=node instance *"`
+	ResourceType *string         `json:"resourceType" validate:"omitempty,min=1,max=32"`
 	ResourceID   *string         `json:"resourceId" validate:"omitempty,min=1,max=128"`
 	Action       *string         `json:"action" validate:"omitempty,min=1,max=128"`
 	Effect       *string         `json:"effect" validate:"omitempty,oneof=allow deny"`
@@ -167,29 +167,34 @@ func (s *Server) verifyOwnerPolicyResource(c *gin.Context, p auth.Principal, res
 		writeLocalizedErr(c, http.StatusForbidden, "forbidden", "err.policy_wildcard_admin_only", nil, "only admin can modify wildcard resource policies")
 		return false
 	}
-	resUUID, err := uuid.Parse(resourceID)
-	if err != nil {
-		writeLocalizedErr(c, http.StatusBadRequest, "bad_request", "err.invalid_uuid", map[string]any{"Param": "resourceId"}, "resourceId must be a valid UUID")
-		return false
-	}
 	switch resourceType {
 	case store.PolicyResourceNode:
+		resUUID, err := uuid.Parse(resourceID)
+		if err != nil {
+			writeLocalizedErr(c, http.StatusBadRequest, "bad_request", "err.invalid_uuid", map[string]any{"Param": "resourceId"}, "resourceId must be a valid UUID")
+			return false
+		}
 		nv, err := s.deps.Mesh.GetNode(c.Request.Context(), p, resUUID)
 		if err != nil || nv.OwnerID != p.UserID {
 			writeLocalizedErr(c, http.StatusForbidden, "forbidden", "err.policy_owner_node_required", nil, "caller does not own target node")
 			return false
 		}
-	case store.PolicyResourceInstance:
-		iv, err := s.deps.Instances.Get(c.Request.Context(), p, resUUID)
-		if err != nil || iv.OwnerID != p.UserID {
-			writeLocalizedErr(c, http.StatusForbidden, "forbidden", "err.policy_owner_instance_required", nil, "caller does not own target instance")
-			return false
-		}
+		return true
 	default:
+		s.extMu.RLock()
+		checker, ok := s.ownerCheckers[resourceType]
+		s.extMu.RUnlock()
+		if ok && checker != nil {
+			owned, err := checker(c.Request.Context(), p, resourceID)
+			if err != nil || !owned {
+				writeLocalizedErr(c, http.StatusForbidden, "forbidden", "err.policy_owner_resource_required", nil, "caller does not own target resource")
+				return false
+			}
+			return true
+		}
 		writeLocalizedErr(c, http.StatusForbidden, "forbidden", "err.forbidden", nil, "unsupported resourceType for non-admin caller")
 		return false
 	}
-	return true
 }
 
 func (s *Server) handleUpdatePolicy(c *gin.Context) {

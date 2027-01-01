@@ -31,6 +31,8 @@ import { getErrorMessage } from '../utils/format';
 
 function kindBadgeColor(kind: string): string {
   switch (kind) {
+    case 'derp':
+      return 'violet';
     case 'stun':
       return 'teal';
     case 'turn':
@@ -48,7 +50,7 @@ export function RelaysPage() {
   const [relayModalOpen, setRelayModalOpen] = useState(false);
   const [editingRelay, setEditingRelay] = useState<RelayView | null>(null);
   const [relayName, setRelayName] = useState('');
-  const [relayKind, setRelayKind] = useState<RelayKind>('turn');
+  const [relayKind, setRelayKind] = useState<RelayKind>('derp');
   const [relayEndpoint, setRelayEndpoint] = useState('');
   const [relayRegion, setRelayRegion] = useState('default');
   const [relayWeight, setRelayWeight] = useState<number>(100);
@@ -82,7 +84,7 @@ export function RelaysPage() {
   const openCreateRelay = () => {
     setEditingRelay(null);
     setRelayName('');
-    setRelayKind('turn');
+    setRelayKind('derp');
     setRelayEndpoint('');
     setRelayRegion('default');
     setRelayWeight(100);
@@ -361,9 +363,9 @@ export function RelaysPage() {
                 value={relayKind}
                 onChange={(v) => v && setRelayKind(v as RelayKind)}
                 data={[
+                  { value: 'derp', label: t('relays.kindDerp') },
                   { value: 'stun', label: t('relays.kindStun') },
                   { value: 'turn', label: t('relays.kindTurn') },
-                  { value: 'relay', label: t('relays.kindRelay') },
                 ]}
               />
             </Group>

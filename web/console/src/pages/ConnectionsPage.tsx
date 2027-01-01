@@ -21,8 +21,11 @@ import { formatDateTime, getErrorMessage, shortId } from '../utils/format';
 
 function pathBadgeColor(kind: string): string {
   switch (kind) {
+    case 'lan':
     case 'p2p':
       return 'teal';
+    case 'derp':
+      return 'violet';
     case 'turn':
       return 'blue';
     default:

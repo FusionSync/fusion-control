@@ -8,10 +8,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/harness-sandbox/harness-sandbox/internal/control/mesh"
-	"github.com/harness-sandbox/harness-sandbox/internal/control/policy"
-	"github.com/harness-sandbox/harness-sandbox/internal/control/store"
-	"github.com/harness-sandbox/harness-sandbox/internal/pkg/clock"
+	"github.com/FusionSync/harness-control/internal/control/mesh"
+	"github.com/FusionSync/harness-control/internal/control/policy"
+	"github.com/FusionSync/harness-control/internal/control/store"
+	"github.com/FusionSync/harness-control/internal/pkg/clock"
 )
 
 func TestMeshPolicyModuleRegistrationAndCallbacks(t *testing.T) {
@@ -72,19 +72,19 @@ func TestMeshPolicyModuleRegistrationAndCallbacks(t *testing.T) {
 		t.Fatalf("expected ErrInvalidRule for bogus mesh action, got %v", err)
 	}
 
-	// 2. ValidateRule rejects targeting instance resource_type in mesh domain.
+	// 2. ValidateRule rejects targeting non-node resource_type in mesh domain.
 	_, err = eng.Upsert(ctx, adminID, store.PolicySourceAdmin, policy.UpsertInput{
 		Source:       store.PolicySourceAdmin,
 		Domain:       mesh.PolicyDomain,
 		SubjectType:  store.PolicySubjectUser,
 		SubjectID:    peerID.String(),
-		ResourceType: store.PolicyResourceInstance,
+		ResourceType: "custom_resource",
 		ResourceID:   node.ID.String(),
 		Action:       mesh.ActionConnect,
 		Effect:       store.PolicyEffectAllow,
 	})
 	if !errors.Is(err, policy.ErrInvalidRule) {
-		t.Fatalf("expected ErrInvalidRule when mesh rule targets instance, got %v", err)
+		t.Fatalf("expected ErrInvalidRule when mesh rule targets non-node resource, got %v", err)
 	}
 
 	// 3. Same-owner implicit allow handled cleanly inside meshDomainHandler.

@@ -2,7 +2,6 @@ package contract_test
 
 import (
 	"context"
-	"encoding/json"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -10,20 +9,17 @@ import (
 	"regexp"
 	"strings"
 	"testing"
-	"text/template"
 
-	ctlapi "github.com/harness-sandbox/harness-sandbox/internal/control/api"
-	"github.com/harness-sandbox/harness-sandbox/internal/control/auth"
-	"github.com/harness-sandbox/harness-sandbox/internal/control/ice"
-	"github.com/harness-sandbox/harness-sandbox/internal/control/instance"
-	"github.com/harness-sandbox/harness-sandbox/internal/control/lease"
-	"github.com/harness-sandbox/harness-sandbox/internal/control/mesh"
-	"github.com/harness-sandbox/harness-sandbox/internal/control/policy"
-	ctlsignal "github.com/harness-sandbox/harness-sandbox/internal/control/signal"
-	"github.com/harness-sandbox/harness-sandbox/internal/control/store"
-	"github.com/harness-sandbox/harness-sandbox/pkg/sdk/controlv1"
-	"github.com/harness-sandbox/harness-sandbox/pkg/sdk/meshv1"
-	"github.com/harness-sandbox/harness-sandbox/pkg/sdk/supervisorv1"
+	ctlapi "github.com/FusionSync/harness-control/internal/control/api"
+	"github.com/FusionSync/harness-control/internal/control/auth"
+	"github.com/FusionSync/harness-control/internal/control/ice"
+	"github.com/FusionSync/harness-control/internal/control/lease"
+	"github.com/FusionSync/harness-control/internal/control/mesh"
+	"github.com/FusionSync/harness-control/internal/control/policy"
+	ctlsignal "github.com/FusionSync/harness-control/internal/control/signal"
+	"github.com/FusionSync/harness-control/internal/control/store"
+	"github.com/FusionSync/harness-control/pkg/sdk/controlv1"
+	"github.com/FusionSync/harness-control/pkg/sdk/meshv1"
 )
 
 func repoRoot(t *testing.T) string {
@@ -49,80 +45,11 @@ func readRepoFile(t *testing.T, rel string) string {
 }
 
 // -----------------------------------------------------------------------------
-// 1. Helm Chart template syntax, block balance, and security red-line checks
+// 1. Dockerfile & Docker Compose compliance checks (PostgreSQL 16 + Redis 7)
 // -----------------------------------------------------------------------------
 
-func TestHelmChartTemplatesAndRedLines(t *testing.T) {
-	root := repoRoot(t)
-	chartDir := filepath.Join(root, "deploy", "helm", "harness-sandbox")
-
-	tplDir := filepath.Join(chartDir, "templates")
-	entries, err := os.ReadDir(tplDir)
-	if err != nil {
-		t.Fatalf("readdir templates: %v", err)
-	}
-	helmFuncs := template.FuncMap{
-		"include":    func(name string, data any) string { return "" },
-		"nindent":    func(spaces int, s string) string { return s },
-		"toYaml":     func(v any) string { return "" },
-		"quote":      func(v ...any) string { return `""` },
-		"default":    func(def any, given ...any) any { return def },
-		"trunc":      func(c int, s string) string { return s },
-		"trimSuffix": func(suffix, s string) string { return strings.TrimSuffix(s, suffix) },
-		"contains":   func(substr, s string) bool { return strings.Contains(s, substr) },
-		"replace":    func(old, new, s string) string { return strings.ReplaceAll(s, old, new) },
-		"join":       func(sep string, v any) string { return "" },
-		"dict":       func(v ...any) map[string]any { return map[string]any{} },
-		"fail":       func(msg string) (string, error) { return "", nil },
-	}
-	for _, entry := range entries {
-		if entry.IsDir() {
-			continue
-		}
-		raw, err := os.ReadFile(filepath.Join(tplDir, entry.Name()))
-		if err != nil {
-			t.Fatalf("read template %s: %v", entry.Name(), err)
-		}
-		content := string(raw)
-		if _, err := template.New(entry.Name()).Funcs(helmFuncs).Parse(content); err != nil {
-			t.Errorf("template %s Go text/template parse error: %v", entry.Name(), err)
-		}
-		if regexp.MustCompile(`(?m)\brunAsUser:\s*0\b`).MatchString(content) {
-			t.Errorf("template %s violates red line: contains runAsUser: 0", entry.Name())
-		}
-	}
-
-	seccompRaw := readRepoFile(t, "deploy/k8s/security/seccomp/harness-bwrap.json")
-	var seccompObj map[string]any
-	if err := json.Unmarshal([]byte(seccompRaw), &seccompObj); err != nil {
-		t.Errorf("deploy/k8s/security/seccomp/harness-bwrap.json invalid JSON: %v", err)
-	}
-}
-
-// -----------------------------------------------------------------------------
-// 2. Dockerfile & Docker Compose compliance checks (PostgreSQL 16 + Redis 7)
-// -----------------------------------------------------------------------------
-
-func TestDockerfilesAndCompose(t *testing.T) {
-	baseDF := readRepoFile(t, "runtime/base/Dockerfile")
-	for _, want := range []string{
-		"golang:1.23",
-		"CGO_ENABLED=0",
-		"go.sum",
-		"migrations",
-		"./cmd/harness-supervisor",
-		"./cmd/harness-control",
-		"./cmd/harness-inner-bwrap",
-		"bubblewrap",
-		"USER 1000:1000",
-		`ENTRYPOINT ["/opt/harness/bin/harness-supervisor"]`,
-	} {
-		if !strings.Contains(baseDF, want) {
-			t.Errorf("runtime/base/Dockerfile missing %q", want)
-		}
-	}
-
-	ctrlDF := readRepoFile(t, "runtime/base/Dockerfile.control")
+func TestDockerfileAndCompose(t *testing.T) {
+	ctrlDF := readRepoFile(t, "Dockerfile")
 	for _, want := range []string{
 		"golang:1.23",
 		"CGO_ENABLED=0",
@@ -134,7 +61,7 @@ func TestDockerfilesAndCompose(t *testing.T) {
 		`ENTRYPOINT ["/usr/local/bin/harness-control"]`,
 	} {
 		if !strings.Contains(ctrlDF, want) {
-			t.Errorf("runtime/base/Dockerfile.control missing %q", want)
+			t.Errorf("Dockerfile missing %q", want)
 		}
 	}
 
@@ -144,7 +71,6 @@ func TestDockerfilesAndCompose(t *testing.T) {
 		"postgres:16",
 		"redis:",
 		"redis:7",
-		"harness-supervisor:",
 		"harness-control:",
 		"HARNESS_CONTROL_DB_DRIVER",
 		"HARNESS_CONTROL_DB_DSN",
@@ -165,34 +91,8 @@ func TestDockerfilesAndCompose(t *testing.T) {
 }
 
 // -----------------------------------------------------------------------------
-// 3. OpenAPI 3.1 exact live Gin route alignment & Go DTO field alignment
+// 2. OpenAPI 3.1 exact live Gin route alignment & Go DTO field alignment
 // -----------------------------------------------------------------------------
-
-func TestOpenAPISupervisorV1Alignment(t *testing.T) {
-	spec := readRepoFile(t, "api/openapi/supervisor-v1.yaml")
-	if !strings.HasPrefix(spec, "openapi: 3.1.0") {
-		t.Fatalf("supervisor-v1.yaml must declare openapi: 3.1.0")
-	}
-	paths := extractYAMLTopLevelMapKeys(spec, "paths:")
-	expectedRoutes := []string{
-		supervisorv1.RouteHealthz,
-		supervisorv1.RouteReadyz,
-		supervisorv1.RouteSandboxes,
-		supervisorv1.RouteSandbox,
-		supervisorv1.RouteSandboxDrain,
-		supervisorv1.RouteSandboxCtrl,
-		supervisorv1.RouteCapacity,
-		supervisorv1.RouteMetrics,
-		"/v1/sandboxes/{id}/proxy",
-		"/v1/sandboxes/{id}/proxy/{path}",
-	}
-	for _, route := range expectedRoutes {
-		if !paths[route] {
-			t.Errorf("supervisor-v1.yaml missing route %q", route)
-		}
-	}
-	verifyInternalRefs(t, "supervisor-v1.yaml", spec)
-}
 
 func TestOpenAPIControlV1LiveGinRouteAlignment(t *testing.T) {
 	spec := readRepoFile(t, "api/openapi/control-v1.yaml")
@@ -200,7 +100,6 @@ func TestOpenAPIControlV1LiveGinRouteAlignment(t *testing.T) {
 		t.Fatalf("control-v1.yaml must declare openapi: 3.1.0")
 	}
 
-	// Build a real Gin Server instance and introspect its live registered routes!
 	ctx := context.Background()
 	db, err := store.Open(ctx, store.DBConfig{Driver: store.DriverSQLite, DSN: ":memory:", QuietLog: true})
 	if err != nil {
@@ -213,8 +112,6 @@ func TestOpenAPIControlV1LiveGinRouteAlignment(t *testing.T) {
 	polEngine := policy.NewEngine(db.GORM, policy.NewRegistry(), signer, nil)
 	hub, _ := ctlsignal.NewHub("/v1/signal/ws", nil, nil)
 	meshSvc := mesh.NewService(db.GORM, lease.NewMemoryPresence(nil), polEngine, hub, nil)
-	hosts := instance.NewHostRegistry(nil)
-	instSvc := instance.NewService(instance.Config{DB: db.GORM, Hosts: hosts, Mesh: meshSvc, Policy: polEngine, Hub: hub})
 
 	srv := ctlapi.NewServer(ctlapi.Deps{
 		Auth:           authSvc,
@@ -222,8 +119,6 @@ func TestOpenAPIControlV1LiveGinRouteAlignment(t *testing.T) {
 		ICE:            iceSvc,
 		Policy:         polEngine,
 		Signal:         hub,
-		Instances:      instSvc,
-		Hosts:          hosts,
 		CompatPrefixes: []string{"/client"},
 	})
 
@@ -256,13 +151,11 @@ func TestOpenAPIControlV1LiveGinRouteAlignment(t *testing.T) {
 		"AuthTokenResponse":      reflect.TypeOf(controlv1.AuthTokenResponse{}),
 		"NodeView":               reflect.TypeOf(controlv1.NodeView{}),
 		"RelayView":              reflect.TypeOf(controlv1.RelayView{}),
+		"DERPVerifyRequest":      reflect.TypeOf(controlv1.DERPVerifyRequest{}),
+		"DERPVerifyResponse":     reflect.TypeOf(controlv1.DERPVerifyResponse{}),
 		"ConnectionRecordView":   reflect.TypeOf(controlv1.ConnectionRecordView{}),
-		"InstanceLimits":         reflect.TypeOf(controlv1.InstanceLimits{}),
-		"InstanceMount":          reflect.TypeOf(controlv1.InstanceMount{}),
-		"InstanceSpec":           reflect.TypeOf(controlv1.InstanceSpec{}),
-		"InstanceView":           reflect.TypeOf(controlv1.InstanceView{}),
-		"HostView":               reflect.TypeOf(controlv1.HostView{}),
 		"PolicyRuleView":         reflect.TypeOf(controlv1.PolicyRuleView{}),
+		"ConsoleModuleNav":       reflect.TypeOf(controlv1.ConsoleModuleNav{}),
 		"MeshChallengeRequest":   reflect.TypeOf(meshv1.ChallengeRequest{}),
 		"MeshChallengeResponse":  reflect.TypeOf(meshv1.ChallengeResponse{}),
 		"MeshRegisterRequest":    reflect.TypeOf(meshv1.RegisterRequest{}),
@@ -432,7 +325,7 @@ func verifyGoDTOFieldsInOpenAPI(t *testing.T, name, doc string, dtoTypes map[str
 }
 
 // -----------------------------------------------------------------------------
-// 4. Full-repository open-source sanitization check (100% preserved!)
+// 3. Full-repository open-source & layer-purity sanitization gate
 // -----------------------------------------------------------------------------
 
 func TestRepositorySanitizationClean(t *testing.T) {
@@ -440,6 +333,7 @@ func TestRepositorySanitizationClean(t *testing.T) {
 	secretKeyRe := regexp.MustCompile(`(?i)(sk-[A-Za-z0-9]{20,}|ghp_[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16}|-----BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY-----)`)
 	emailRe := regexp.MustCompile(`[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}`)
 	privateTermRe := regexp.MustCompile(`(?i)\b(baocode|deepseek-internal|internal\.corp|corp\.local|feishu|larksuite|bytedance|alibaba|tencent|huawei)\b`)
+	higherLayerRe := regexp.MustCompile(`(?i)\b(sandbox|dsh)\b`)
 	cjkRe := regexp.MustCompile(`[\p{Han}\x{3000}-\x{303F}\x{FF00}-\x{FFEF}]`)
 
 	allowedEmails := map[string]bool{
@@ -449,11 +343,29 @@ func TestRepositorySanitizationClean(t *testing.T) {
 	// Official Chinese i18n locale catalogs and explicit i18n localization unit tests
 	// are the ONLY files permitted to contain CJK characters.
 	allowedCJKFiles := map[string]bool{
-		filepath.Join("internal", "control", "i18n", "locales", "zh-CN.json"):              true,
-		filepath.Join("internal", "control", "extensions", "dsh", "locales", "zh-CN.json"): true,
-		filepath.Join("web", "console", "src", "locales", "zh-CN.json"):                    true,
-		filepath.Join("internal", "control", "i18n", "i18n_test.go"):                       true,
-		filepath.Join("internal", "control", "api", "i18n_test.go"):                        true,
+		filepath.Join("internal", "control", "i18n", "locales", "zh-CN.json"): true,
+		filepath.Join("web", "console", "src", "locales", "zh-CN.json"):       true,
+		filepath.Join("examples", "embedded-module", "locales", "zh-CN.json"): true,
+		filepath.Join("internal", "control", "i18n", "i18n_test.go"):          true,
+		filepath.Join("internal", "control", "api", "i18n_test.go"):           true,
+	}
+
+	isCodeOrSpec := func(rel string) bool {
+		// Higher-layer tokens ("sandbox", "dsh") are strictly forbidden in all code,
+		// SQL migrations, OpenAPI, SDKs, console sources, i18n catalogs, and Docker/CI files.
+		// Narrative docs (README, ARCHITECTURE, AGENTS, docs/adr, docs/history) may mention
+		// sibling repos in the matrix Relationships / History sections.
+		if strings.HasPrefix(rel, "docs"+string(os.PathSeparator)) {
+			return false
+		}
+		base := filepath.Base(rel)
+		if base == "README.md" || base == "ARCHITECTURE.md" || base == "AGENTS.md" {
+			return false
+		}
+		if strings.HasPrefix(rel, filepath.Join("internal", "control", "console", "dist")+string(os.PathSeparator)) {
+			return false
+		}
+		return true
 	}
 
 	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
@@ -461,13 +373,20 @@ func TestRepositorySanitizationClean(t *testing.T) {
 			return err
 		}
 		if d.IsDir() {
-			if d.Name() == ".git" || d.Name() == "node_modules" {
+			switch d.Name() {
+			case ".git", "node_modules", ".venv", "__pycache__", ".pytest_cache":
+				return filepath.SkipDir
+			}
+			if strings.HasSuffix(d.Name(), ".egg-info") {
 				return filepath.SkipDir
 			}
 			return nil
 		}
 		rel, _ := filepath.Rel(root, path)
-		if rel == filepath.Join("test", "contract", "stage3b_packaging_contract_test.go") || rel == "go.sum" {
+		if rel == filepath.Join("test", "contract", "control_contract_test.go") ||
+			rel == "go.sum" ||
+			strings.HasSuffix(rel, "package-lock.json") ||
+			strings.HasPrefix(rel, filepath.Join("sdks", "node", "dist")+string(os.PathSeparator)) {
 			return nil
 		}
 		raw, err := os.ReadFile(path)
@@ -485,6 +404,11 @@ func TestRepositorySanitizationClean(t *testing.T) {
 		}
 		if m := privateTermRe.FindString(scanText); m != "" {
 			t.Errorf("sanitization failure (private term) in %s: %q", rel, m)
+		}
+		if isCodeOrSpec(rel) {
+			if m := higherLayerRe.FindString(scanText); m != "" {
+				t.Errorf("layer-purity failure (forbidden higher-layer token) in %s: %q", rel, m)
+			}
 		}
 		if !allowedCJKFiles[rel] {
 			if m := cjkRe.FindString(text); m != "" {

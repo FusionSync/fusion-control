@@ -1,12 +1,12 @@
 import { HarnessAPIError } from './errors.js';
 import { AuthResource } from './resources/auth.js';
 import { ConnectionsResource } from './resources/connections.js';
-import { InstancesResource } from './resources/instances.js';
 import { NodesResource } from './resources/nodes.js';
 import { PoliciesResource } from './resources/policies.js';
 import { RelaysResource } from './resources/relays.js';
 import { UsersResource } from './resources/users.js';
 import type {
+  ConsoleModuleNav,
   FetchLike,
   HarnessControlClientOptions,
   HealthStatus,
@@ -116,7 +116,6 @@ export class HarnessControlClient implements RequestExecutor {
   readonly nodes: NodesResource;
   readonly relays: RelaysResource;
   readonly connections: ConnectionsResource;
-  readonly instances: InstancesResource;
   readonly policies: PoliciesResource;
 
   constructor(options: HarnessControlClientOptions) {
@@ -143,7 +142,6 @@ export class HarnessControlClient implements RequestExecutor {
     this.nodes = new NodesResource(this);
     this.relays = new RelaysResource(this);
     this.connections = new ConnectionsResource(this);
-    this.instances = new InstancesResource(this);
     this.policies = new PoliciesResource(this);
   }
 
@@ -165,6 +163,14 @@ export class HarnessControlClient implements RequestExecutor {
   /** GET /readyz — unauthenticated readiness probe. */
   readyz(options?: RequestOptions): Promise<HealthStatus> {
     return this.request<HealthStatus>('/readyz', { auth: false, options });
+  }
+
+  /** GET /v1/console/modules — list console navigation modules registered by embedded extensions. */
+  async listConsoleModules(options?: RequestOptions): Promise<ConsoleModuleNav[]> {
+    const res = await this.request<{ modules?: ConsoleModuleNav[] }>('/v1/console/modules', {
+      options,
+    });
+    return res.modules ?? [];
   }
 
   async request<T>(path: string, init: InternalRequestInit = {}): Promise<T> {

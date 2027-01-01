@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/harness-sandbox/harness-sandbox/internal/control/policy"
-	"github.com/harness-sandbox/harness-sandbox/internal/control/store"
-	"github.com/harness-sandbox/harness-sandbox/internal/pkg/clock"
+	"github.com/FusionSync/harness-control/internal/control/policy"
+	"github.com/FusionSync/harness-control/internal/control/store"
+	"github.com/FusionSync/harness-control/internal/pkg/clock"
 )
 
 func strPtr(s string) *string { return &s }
@@ -36,7 +36,7 @@ func TestRegistryStartsEmptyAndDomainAgnostic(t *testing.T) {
 	if got := reg.List(); len(got) != 0 {
 		t.Fatalf("expected NewRegistry() to start empty, got %d domains: %+v", len(got), got)
 	}
-	for _, domain := range []string{"mesh", "compute", "dsh"} {
+	for _, domain := range []string{"mesh", "compute", "custom_app"} {
 		if reg.Has(domain) {
 			t.Fatalf("pure policy.NewRegistry() must not pre-register domain %q", domain)
 		}

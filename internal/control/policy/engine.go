@@ -14,8 +14,8 @@ import (
 	"gorm.io/datatypes"
 	"gorm.io/gorm"
 
-	"github.com/harness-sandbox/harness-sandbox/internal/control/store"
-	"github.com/harness-sandbox/harness-sandbox/internal/pkg/clock"
+	"github.com/FusionSync/harness-control/internal/control/store"
+	"github.com/FusionSync/harness-control/internal/pkg/clock"
 )
 
 // Sentinel errors for Policy Engine operations.
@@ -169,7 +169,7 @@ func (e *Engine) Upsert(ctx context.Context, actorID uuid.UUID, callerMaxSource 
 	if in.SubjectType != store.PolicySubjectUser && in.SubjectType != store.PolicySubjectAny {
 		return store.PolicyRule{}, fmt.Errorf("%w: invalid subject_type %q", ErrInvalidRule, in.SubjectType)
 	}
-	if in.ResourceType != store.PolicyResourceNode && in.ResourceType != store.PolicyResourceInstance && in.ResourceType != store.PolicyResourceAny {
+	if in.ResourceType == "" || len(in.ResourceType) > 32 {
 		return store.PolicyRule{}, fmt.Errorf("%w: invalid resource_type %q", ErrInvalidRule, in.ResourceType)
 	}
 	if in.Effect != store.PolicyEffectAllow && in.Effect != store.PolicyEffectDeny {
@@ -335,7 +335,7 @@ func (e *Engine) Update(ctx context.Context, actorID uuid.UUID, callerMaxSource 
 	if nextSubjectType != store.PolicySubjectUser && nextSubjectType != store.PolicySubjectAny {
 		return store.PolicyRule{}, fmt.Errorf("%w: invalid subject_type %q", ErrInvalidRule, nextSubjectType)
 	}
-	if nextResourceType != store.PolicyResourceNode && nextResourceType != store.PolicyResourceInstance && nextResourceType != store.PolicyResourceAny {
+	if nextResourceType == "" || len(nextResourceType) > 32 {
 		return store.PolicyRule{}, fmt.Errorf("%w: invalid resource_type %q", ErrInvalidRule, nextResourceType)
 	}
 	if nextEffect != store.PolicyEffectAllow && nextEffect != store.PolicyEffectDeny {

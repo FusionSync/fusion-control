@@ -1,4 +1,4 @@
-"""Public exports for the harness-control v2 Python SDK."""
+"""Public exports for the harness-control Python SDK."""
 
 from harness_control.client import AsyncHarnessClient, HarnessClient
 from harness_control.errors import (
@@ -14,17 +14,9 @@ from harness_control.models import (
     ConnectionList,
     ConnectionRecord,
     ConnectionStatus,
+    ConsoleModuleNav,
     DomainCapabilities,
     HealthStatus,
-    HostCapacity,
-    HostInfo,
-    Instance,
-    InstanceDesiredState,
-    InstanceLimits,
-    InstanceMount,
-    InstancePhase,
-    InstanceProvider,
-    InstanceSpec,
     Node,
     NodeStatus,
     OkResponse,
@@ -51,7 +43,7 @@ from harness_control.models import (
 )
 from harness_control.resources import UNSET
 
-__version__ = "2.0.0"
+__version__ = "1.0.0"
 
 __all__ = [
     "UNSET",
@@ -62,19 +54,11 @@ __all__ = [
     "ConnectionList",
     "ConnectionRecord",
     "ConnectionStatus",
+    "ConsoleModuleNav",
     "DomainCapabilities",
     "HarnessAPIError",
     "HarnessClient",
     "HealthStatus",
-    "HostCapacity",
-    "HostInfo",
-    "Instance",
-    "InstanceDesiredState",
-    "InstanceLimits",
-    "InstanceMount",
-    "InstancePhase",
-    "InstanceProvider",
-    "InstanceSpec",
     "Node",
     "NodeStatus",
     "NotFoundError",

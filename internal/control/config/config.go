@@ -2,28 +2,25 @@ package config
 
 import "time"
 
-// Config is the immutable harness-control v2 configuration.
+// Config is the immutable harness-control configuration.
 type Config struct {
-	ListenAddr         string
-	PublicBaseURL      string
-	DB                 DBConfig
-	Redis              RedisConfig
-	Auth               AuthConfig
-	Relays             RelaySeedConfig
-	Supervisor         SupervisorConfig
-	CompatPrefixes     []string      // e.g. ["/client"]; empty disables compat
-	WakeHoldTTL        time.Duration // default 30s
-	WakeRetryAfter     time.Duration // default 1500ms
-	EnableDSHExtension bool          // HARNESS_ENABLE_DSH_EXTENSION (default true)
+	ListenAddr     string
+	PublicBaseURL  string
+	DB             DBConfig
+	Redis          RedisConfig
+	Auth           AuthConfig
+	Relays         RelaySeedConfig
+	DERP           DERPConfig
+	CompatPrefixes []string // e.g. ["/client"]; empty disables compat
 }
 
 // DBConfig configures PostgreSQL 16 (production) or pure-Go SQLite (dev/tests).
 type DBConfig struct {
 	Driver string // "postgres" | "sqlite"
-	DSN    string // Postgres DSN or SQLite file path / ":memory:"
+	DSN    string // PostgreSQL DSN or SQLite file path / ":memory:"
 }
 
-// RedisConfig configures go-redis/v9 for distributed locks, leases, and node presence.
+// RedisConfig configures go-redis/v9 for distributed leases, pairing codes, and node presence.
 type RedisConfig struct {
 	URL       string // redis://... or host:port
 	Password  string
@@ -43,14 +40,18 @@ type AuthConfig struct {
 
 // RelaySeedConfig optionally seeds relay_endpoints on startup from env vars.
 type RelaySeedConfig struct {
-	TURNURLs        []string
-	TURNSecretFile  string
-	RelayMultiaddrs []string
-	CredentialTTL   time.Duration
+	DERPURLs       []string // Primary Tailscale derper URLs, e.g. http://10.0.0.5/derp
+	STUNURLs       []string // Optional STUN URLs, e.g. stun:10.0.0.5:3478
+	TURNURLs       []string // Optional TURN URLs, e.g. turn:10.0.0.5:3478
+	TURNSecretFile string
+	CredentialTTL  time.Duration
 }
 
-// SupervisorConfig configures fixed-container harness-supervisor connectivity.
-type SupervisorConfig struct {
-	BearerTokenFile string
-	LeaseTTL        time.Duration
+// DERPConfig configures the optional POST /internal/derp/verify endpoint
+// compatible with Tailscale derper --verify-client-url.
+type DERPConfig struct {
+	VerifyEnabled   bool   // HARNESS_CONTROL_DERP_VERIFY_ENABLED (default false)
+	VerifyTokenFile string // HARNESS_CONTROL_DERP_VERIFY_TOKEN_FILE
+	VerifyToken     string // HARNESS_CONTROL_DERP_VERIFY_TOKEN
+	VerifyMatchMode string // HARNESS_CONTROL_DERP_VERIFY_MODE: "extra_or_pubkey" (default) | "extra_only"
 }

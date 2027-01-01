@@ -23,7 +23,6 @@ import { useAuth } from '../auth';
 import { PolicyRuleModal } from '../components/PolicyRuleModal';
 import type {
   DomainCapabilities,
-  InstanceView,
   NodeView,
   PolicyRuleView,
   PolicySource,
@@ -65,7 +64,6 @@ export function PoliciesPage() {
   const [capabilities, setCapabilities] = useState<DomainCapabilities[]>([]);
   const [users, setUsers] = useState<UserView[]>([]);
   const [nodes, setNodes] = useState<NodeView[]>([]);
-  const [instances, setInstances] = useState<InstanceView[]>([]);
 
   const [domainFilter, setDomainFilter] = useState<string>('all');
   const [sourceFilter, setSourceFilter] = useState<string>('all');
@@ -75,7 +73,7 @@ export function PoliciesPage() {
   const loadData = useCallback(async () => {
     setLoading(true);
     try {
-      const [polRes, capsRes, usersRes, nodesRes, instRes] = await Promise.all([
+      const [polRes, capsRes, usersRes, nodesRes] = await Promise.all([
         api.listPolicies({
           domain: domainFilter === 'all' ? undefined : domainFilter,
           source: sourceFilter === 'all' ? undefined : sourceFilter,
@@ -83,13 +81,11 @@ export function PoliciesPage() {
         api.listCapabilities(),
         isAdmin ? api.listUsers() : Promise.resolve([]),
         api.listNodes(),
-        api.listInstances(),
       ]);
       setPolicies(polRes);
       setCapabilities(capsRes);
       setUsers(usersRes);
       setNodes(nodesRes);
-      setInstances(instRes);
     } catch (err) {
       notifications.show({
         title: t('policies.toastLoadFailed'),
@@ -379,7 +375,6 @@ export function PoliciesPage() {
         capabilities={capabilities}
         users={users}
         nodes={nodes}
-        instances={instances}
         editingRule={editingRule}
       />
     </Stack>

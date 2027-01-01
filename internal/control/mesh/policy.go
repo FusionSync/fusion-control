@@ -7,8 +7,8 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/harness-sandbox/harness-sandbox/internal/control/policy"
-	"github.com/harness-sandbox/harness-sandbox/internal/control/store"
+	"github.com/FusionSync/harness-control/internal/control/policy"
+	"github.com/FusionSync/harness-control/internal/control/store"
 )
 
 // PolicyDomain is the capability domain owned by the mesh networking module.
@@ -32,12 +32,12 @@ var validMeshActions = map[string]bool{
 func PolicyCapabilities() policy.DomainCapabilities {
 	return policy.DomainCapabilities{
 		Domain:      PolicyDomain,
-		Description: "DeviceNet peer-to-peer and relayed mesh networking",
+		Description: "DeviceNet peer-to-peer and DERP-relayed mesh networking",
 		Capabilities: []policy.CapabilityDefinition{
 			{Action: ActionAll, Label: "All Mesh Actions", Description: "All mesh networking actions"},
 			{Action: ActionConnect, Label: "Connect Peer", Description: "Establish DeviceNet connection and signal peer"},
 			{Action: ActionSignal, Label: "Exchange Signals", Description: "Exchange signaling envelopes with peer"},
-			{Action: ActionRelay, Label: "Relay Traffic", Description: "Use circuit relay or TURN toward peer"},
+			{Action: ActionRelay, Label: "Relay Traffic", Description: "Use DERP or TURN relay toward peer"},
 		},
 	}
 }

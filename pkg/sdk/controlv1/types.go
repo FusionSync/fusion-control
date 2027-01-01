@@ -3,11 +3,9 @@ package controlv1
 import (
 	"encoding/json"
 	"time"
-
-	"github.com/harness-sandbox/harness-sandbox/pkg/sdk/supervisorv1"
 )
 
-// Canonical v2 clean business REST routes served by harness-control (7 groups + health).
+// Canonical v1 clean connectivity REST routes served by harness-control.
 const (
 	RouteHealthz = "/healthz"
 	RouteReadyz  = "/readyz"
@@ -33,30 +31,23 @@ const (
 	RoutePairExchange = "/v1/pair/exchange"
 	RouteSignalWS     = "/v1/signal/ws"
 
-	// 4. Relays
-	RouteRelays = "/v1/relays"
-	RouteRelay  = "/v1/relays/{id}"
+	// 4. Relays (DERP primary + STUN/TURN)
+	RouteRelays     = "/v1/relays"
+	RouteRelay      = "/v1/relays/{id}"
+	RouteDERPVerify = "/internal/derp/verify"
 
 	// 5. Connections
 	RouteConnections       = "/v1/connections"
 	RouteConnectionsReport = "/v1/connections/report"
 
-	// 6. Instances & Hosts
-	RouteInstances       = "/v1/instances"
-	RouteInstance        = "/v1/instances/{id}"
-	RouteInstanceStart   = "/v1/instances/{id}/start"
-	RouteInstanceSuspend = "/v1/instances/{id}/suspend"
-	RouteInstanceStop    = "/v1/instances/{id}/stop"
-	RouteInstanceProxy   = "/v1/instances/{id}/proxy/{path}"
-	RouteHosts           = "/v1/hosts"
-	RouteHostsRegister   = "/v1/hosts/register"
-	RouteHostsHeartbeat  = "/v1/hosts/heartbeat"
-
-	// 7. Policies
+	// 6. Policies & Capabilities
 	RoutePolicies           = "/v1/policies"
 	RoutePolicy             = "/v1/policies/{id}"
 	RoutePolicyCapabilities = "/v1/policy/capabilities"
 	RoutePolicyTicket       = "/v1/policy/ticket"
+
+	// 7. Console Extension Navigation
+	RouteConsoleModules = "/v1/console/modules"
 )
 
 // Error is the JSON error body of every non-2xx response.
@@ -104,7 +95,7 @@ type NodeView struct {
 	UpdatedAt    time.Time      `json:"updatedAt"`
 }
 
-// RelayView represents a relay_endpoints entry.
+// RelayView represents a relay_endpoints entry (derp, stun, or turn).
 type RelayView struct {
 	ID            string         `json:"id"`
 	Name          string         `json:"name"`
@@ -117,6 +108,17 @@ type RelayView struct {
 	Extra         map[string]any `json:"extra,omitempty"`
 	CreatedAt     time.Time      `json:"createdAt"`
 	UpdatedAt     time.Time      `json:"updatedAt"`
+}
+
+// DERPVerifyRequest matches Tailscale derper --verify-client-url POST payload.
+type DERPVerifyRequest struct {
+	NodePublic string `json:"NodePublic"`
+	Source     string `json:"Source,omitempty"`
+}
+
+// DERPVerifyResponse matches Tailscale derper --verify-client-url JSON response.
+type DERPVerifyResponse struct {
+	Allow bool `json:"Allow"`
 }
 
 // ConnectionRecordView represents a real connection_records audit row.
@@ -137,68 +139,6 @@ type ConnectionRecordView struct {
 	EndedAt       *time.Time `json:"endedAt,omitempty"`
 }
 
-// InstanceLimits defines technical CPU/memory/PIDs caps for an instance.
-type InstanceLimits struct {
-	CPUMilli  int `json:"cpu_milli"`
-	MemoryMiB int `json:"memory_mib"`
-	PIDs      int `json:"pids"`
-}
-
-// InstanceMount defines one neutral storage mount for an instance.
-type InstanceMount struct {
-	Name     string `json:"name"`
-	Source   string `json:"source"`
-	Target   string `json:"target"`
-	ReadOnly bool   `json:"read_only"`
-}
-
-// InstanceSpec holds the 3 pure technical parameters in instances.spec.
-type InstanceSpec struct {
-	Limits             InstanceLimits  `json:"limits"`
-	Mounts             []InstanceMount `json:"mounts"`
-	IdleSuspendSeconds int             `json:"idle_suspend_seconds"`
-}
-
-// CreateInstanceRequest is the body of POST /v1/instances.
-type CreateInstanceRequest struct {
-	OwnerID      string         `json:"ownerId,omitempty"`
-	NodeID       string         `json:"nodeId,omitempty"`
-	Provider     string         `json:"provider,omitempty"`
-	DesiredState string         `json:"desiredState,omitempty"`
-	Spec         InstanceSpec   `json:"spec,omitempty"`
-	Extra        map[string]any `json:"extra,omitempty"`
-	StartNow     bool           `json:"startNow,omitempty"`
-}
-
-// InstanceView represents an instances record.
-type InstanceView struct {
-	ID           string         `json:"id"`
-	OwnerID      string         `json:"ownerId"`
-	NodeID       *string        `json:"nodeId,omitempty"`
-	Provider     string         `json:"provider"`
-	ProviderRef  string         `json:"providerRef"`
-	DesiredState string         `json:"desiredState"`
-	Phase        string         `json:"phase"`
-	LeaseEpoch   int64          `json:"leaseEpoch"`
-	Spec         InstanceSpec   `json:"spec"`
-	TunnelBase   string         `json:"tunnelBase"`
-	Extra        map[string]any `json:"extra,omitempty"`
-	CreatedAt    time.Time      `json:"createdAt"`
-	UpdatedAt    time.Time      `json:"updatedAt"`
-}
-
-// HostView represents a registered fixed-container supervisor host.
-type HostView struct {
-	HostID        string                `json:"hostId"`
-	BaseURL       string                `json:"baseUrl"`
-	Provider      string                `json:"provider"`
-	Draining      bool                  `json:"draining"`
-	Capacity      supervisorv1.Capacity `json:"capacity"`
-	MemoryUsedMiB int64                 `json:"memoryUsedMib,omitempty"`
-	MemoryCapMiB  int64                 `json:"memoryCapMib,omitempty"`
-	LastHeartbeat time.Time             `json:"lastHeartbeat"`
-}
-
 // PolicyRuleView represents a policy_rules record.
 type PolicyRuleView struct {
 	ID           string          `json:"id"`
@@ -217,14 +157,25 @@ type PolicyRuleView struct {
 	UpdatedAt    time.Time       `json:"updatedAt"`
 }
 
+// ConsoleModuleNav describes a console navigation entry registered by an embedded module.
+type ConsoleModuleNav struct {
+	ID        string `json:"id"`
+	Module    string `json:"module"`
+	Group     string `json:"group,omitempty"`
+	Label     string `json:"label"`
+	Path      string `json:"path"`
+	Icon      string `json:"icon,omitempty"`
+	AdminOnly bool   `json:"adminOnly,omitempty"`
+	Order     int    `json:"order,omitempty"`
+}
+
 // WebhookEventType / headers kept as neutral SDK constants for optional receivers.
 type WebhookEventType string
 
 const (
-	EventNodeOnline          WebhookEventType = "node.online"
-	EventNodeOffline         WebhookEventType = "node.offline"
-	EventSandboxStateChanged WebhookEventType = "sandbox.state_changed"
-	EventSandboxWakeFailed   WebhookEventType = "sandbox.wake_failed"
+	EventNodeOnline   WebhookEventType = "node.online"
+	EventNodeOffline  WebhookEventType = "node.offline"
+	EventNodeArchived WebhookEventType = "node.archived"
 )
 
 const (

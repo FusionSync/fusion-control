@@ -11,11 +11,12 @@ import (
 
 	"github.com/glebarez/sqlite"
 	"github.com/pressly/goose/v3"
+	"github.com/pressly/goose/v3/database"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
-	"github.com/harness-sandbox/harness-sandbox/migrations"
+	"github.com/FusionSync/harness-control/migrations"
 )
 
 // Driver names supported by Open.
@@ -155,6 +156,52 @@ func (d *DB) Migrate(ctx context.Context) error {
 	}
 	if _, err := prov.Up(ctx); err != nil {
 		return fmt.Errorf("store: apply goose migrations (%s): %w", d.Driver, err)
+	}
+	return nil
+}
+
+// MigrateFS runs a custom goose migration filesystem using a dedicated version table name.
+// Embedded modules use this to manage their own tables without colliding with core migrations.
+func (d *DB) MigrateFS(ctx context.Context, tableName string, pgFS, sqliteFS fs.FS) error {
+	var (
+		targetFS fs.FS
+		dialect  goose.Dialect
+	)
+	switch d.Driver {
+	case DriverPostgres:
+		targetFS = pgFS
+		dialect = goose.DialectPostgres
+	case DriverSQLite:
+		targetFS = sqliteFS
+		dialect = goose.DialectSQLite3
+	default:
+		return fmt.Errorf("store: migrate unsupported driver %q", d.Driver)
+	}
+	if targetFS == nil {
+		return nil
+	}
+
+	gooseMu.Lock()
+	defer gooseMu.Unlock()
+
+	var (
+		prov *goose.Provider
+		err  error
+	)
+	if tn := strings.TrimSpace(tableName); tn != "" {
+		st, serr := database.NewStore(dialect, tn)
+		if serr != nil {
+			return fmt.Errorf("store: init module goose store (%s, %s): %w", d.Driver, tn, serr)
+		}
+		prov, err = goose.NewProvider("", d.SQL, targetFS, goose.WithStore(st))
+	} else {
+		prov, err = goose.NewProvider(dialect, d.SQL, targetFS)
+	}
+	if err != nil {
+		return fmt.Errorf("store: init module goose provider (%s, %s): %w", d.Driver, tableName, err)
+	}
+	if _, err := prov.Up(ctx); err != nil {
+		return fmt.Errorf("store: apply module goose migrations (%s, %s): %w", d.Driver, tableName, err)
 	}
 	return nil
 }

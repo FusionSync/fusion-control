@@ -2,7 +2,6 @@ package store
 
 import (
 	"encoding/json"
-	"fmt"
 	"time"
 
 	"github.com/google/uuid"
@@ -19,8 +18,8 @@ func NewUUIDv7() uuid.UUID {
 	return id
 }
 
-// BaseModel is the common ORM base inherited by the 5 mutable tables
-// (users, nodes, relay_endpoints, instances, policy_rules).
+// BaseModel is the common ORM base inherited by the 4 mutable tables
+// (users, nodes, relay_endpoints, policy_rules).
 // Append-only audit table connection_records deliberately does NOT inherit it.
 type BaseModel struct {
 	ID        uuid.UUID      `gorm:"type:uuid;primaryKey" json:"id"`
@@ -56,6 +55,15 @@ func (b *BaseModel) BeforeUpdate(_ *gorm.DB) error {
 		b.Extra = datatypes.JSON([]byte("{}"))
 	}
 	return nil
+}
+
+// ExtraMap decodes Extra JSON into a map.
+func (b *BaseModel) ExtraMap() map[string]any {
+	out := map[string]any{}
+	if len(b.Extra) > 0 {
+		_ = json.Unmarshal(b.Extra, &out)
+	}
+	return out
 }
 
 // -----------------------------------------------------------------------------
@@ -132,26 +140,17 @@ func (n *Node) CapabilityList() []string {
 	return out
 }
 
-// ExtraMap decodes Extra JSON into a map.
-func (b *BaseModel) ExtraMap() map[string]any {
-	out := map[string]any{}
-	if len(b.Extra) > 0 {
-		_ = json.Unmarshal(b.Extra, &out)
-	}
-	return out
-}
-
 // -----------------------------------------------------------------------------
 // 3. relay_endpoints
 // -----------------------------------------------------------------------------
 
 const (
-	RelayKindSTUN  = "stun"
-	RelayKindTURN  = "turn"
-	RelayKindRelay = "relay"
+	RelayKindDERP = "derp"
+	RelayKindSTUN = "stun"
+	RelayKindTURN = "turn"
 )
 
-// RelayEndpoint stores STUN, TURN, or libp2p circuit-relay endpoints.
+// RelayEndpoint stores DERP (primary Tailscale derper relay), STUN, or TURN endpoints.
 type RelayEndpoint struct {
 	BaseModel
 	Name       string `gorm:"column:name;type:varchar(128);not null" json:"name"`
@@ -170,8 +169,10 @@ func (RelayEndpoint) TableName() string { return "relay_endpoints" }
 // -----------------------------------------------------------------------------
 
 const (
+	PathKindLAN   = "lan"
 	PathKindP2P   = "p2p"
 	PathKindTURN  = "turn"
+	PathKindDERP  = "derp"
 	PathKindRelay = "relay"
 
 	ConnStatusActive   = "active"
@@ -210,120 +211,7 @@ func (c *ConnectionRecord) BeforeCreate(_ *gorm.DB) error {
 }
 
 // -----------------------------------------------------------------------------
-// 5. instances (ZERO foreign key to nodes!)
-// -----------------------------------------------------------------------------
-
-const (
-	ProviderSandboxSlot  = "sandbox_slot"
-	ProviderK8sContainer = "k8s_container"
-	ProviderCloudVM      = "cloud_vm"
-
-	DesiredRunning = "running"
-	DesiredStopped = "stopped"
-
-	PhasePending   = "pending"
-	PhaseRunning   = "running"
-	PhaseSuspended = "suspended"
-	PhaseStopped   = "stopped"
-	PhaseError     = "error"
-)
-
-// InstanceLimits holds pure technical resource limits for an instance slot.
-type InstanceLimits struct {
-	CPUMilli  int `json:"cpu_milli"`
-	MemoryMiB int `json:"memory_mib"`
-	PIDs      int `json:"pids"`
-}
-
-// InstanceMount declares one neutral mount binding for an instance.
-type InstanceMount struct {
-	Name     string `json:"name"`
-	Source   string `json:"source"`
-	Target   string `json:"target"`
-	ReadOnly bool   `json:"read_only"`
-}
-
-// InstanceSpec is the strongly-typed JSONB specification stored in instances.spec.
-// Strictly contains ONLY 3 pure technical parameters (no business mode, no secrets).
-type InstanceSpec struct {
-	Limits             InstanceLimits  `json:"limits"`
-	Mounts             []InstanceMount `json:"mounts"`
-	IdleSuspendSeconds int             `json:"idle_suspend_seconds"`
-}
-
-// Normalize applies safe defaults to any unset technical fields.
-func (s *InstanceSpec) Normalize() {
-	if s.Limits.CPUMilli <= 0 {
-		s.Limits.CPUMilli = 1000
-	}
-	if s.Limits.MemoryMiB <= 0 {
-		s.Limits.MemoryMiB = 1024
-	}
-	if s.Limits.PIDs <= 0 {
-		s.Limits.PIDs = 256
-	}
-	if s.Mounts == nil {
-		s.Mounts = []InstanceMount{}
-	}
-	if s.IdleSuspendSeconds <= 0 {
-		s.IdleSuspendSeconds = 1800
-	}
-}
-
-// Instance represents a compute instance loosely coupled to a mesh node (NO DB FK).
-type Instance struct {
-	BaseModel
-	OwnerID      uuid.UUID      `gorm:"column:owner_id;type:uuid;not null" json:"ownerId"`
-	NodeID       *uuid.UUID     `gorm:"column:node_id;type:uuid" json:"nodeId,omitempty"`
-	Provider     string         `gorm:"column:provider;type:varchar(32);not null;default:'sandbox_slot'" json:"provider"`
-	ProviderRef  string         `gorm:"column:provider_ref;type:varchar(128);not null;default:''" json:"providerRef"`
-	DesiredState string         `gorm:"column:desired_state;type:varchar(16);not null;default:'running'" json:"desiredState"`
-	Phase        string         `gorm:"column:phase;type:varchar(16);not null;default:'pending'" json:"phase"`
-	LeaseEpoch   int64          `gorm:"column:lease_epoch;not null;default:1" json:"leaseEpoch"`
-	Spec         datatypes.JSON `gorm:"column:spec;type:jsonb;not null;default:'{}'" json:"spec"`
-}
-
-func (Instance) TableName() string { return "instances" }
-
-func (i *Instance) BeforeCreate(tx *gorm.DB) error {
-	if err := i.BaseModel.BeforeCreate(tx); err != nil {
-		return err
-	}
-	if i.Provider == "" {
-		i.Provider = ProviderSandboxSlot
-	}
-	if i.DesiredState == "" {
-		i.DesiredState = DesiredRunning
-	}
-	if i.Phase == "" {
-		i.Phase = PhasePending
-	}
-	if i.LeaseEpoch <= 0 {
-		i.LeaseEpoch = 1
-	}
-	if len(i.Spec) == 0 {
-		var sp InstanceSpec
-		sp.Normalize()
-		raw, _ := json.Marshal(sp)
-		i.Spec = datatypes.JSON(raw)
-	}
-	return nil
-}
-
-// ParseSpec decodes and normalizes the JSONB spec.
-func (i *Instance) ParseSpec() (InstanceSpec, error) {
-	var sp InstanceSpec
-	if len(i.Spec) > 0 {
-		if err := json.Unmarshal(i.Spec, &sp); err != nil {
-			return InstanceSpec{}, fmt.Errorf("decode instance spec: %w", err)
-		}
-	}
-	sp.Normalize()
-	return sp, nil
-}
-
-// -----------------------------------------------------------------------------
-// 6. policy_rules
+// 5. policy_rules
 // -----------------------------------------------------------------------------
 
 const (
@@ -334,9 +222,8 @@ const (
 	PolicySubjectUser = "user"
 	PolicySubjectAny  = "any"
 
-	PolicyResourceNode     = "node"
-	PolicyResourceInstance = "instance"
-	PolicyResourceAny      = "*"
+	PolicyResourceNode = "node"
+	PolicyResourceAny  = "*"
 
 	PolicyEffectAllow = "allow"
 	PolicyEffectDeny  = "deny"
@@ -357,8 +244,8 @@ func PolicySourceWeight(source string) int {
 	}
 }
 
-// PolicyRule is one source-prioritized ACL rule. Domain and Action are open strings
-// (no hardcoded SQL enum) to support dynamically registered application domains such as `dsh`.
+// PolicyRule is one source-prioritized ACL rule. Domain, ResourceType, and Action are
+// open strings (no hardcoded SQL enum) to support embedded and external capability modules.
 type PolicyRule struct {
 	BaseModel
 	Source       string         `gorm:"column:source;type:varchar(16);not null" json:"source"`

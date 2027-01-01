@@ -84,48 +84,6 @@ func (c *HTTPClient) Login(ctx context.Context, username, password string) (Auth
 	return out, err
 }
 
-func (c *HTTPClient) CreateInstance(ctx context.Context, req CreateInstanceRequest) (InstanceView, error) {
-	var out InstanceView
-	err := c.doJSON(ctx, http.MethodPost, RouteInstances, req, &out)
-	return out, err
-}
-
-func (c *HTTPClient) GetInstance(ctx context.Context, instanceID string) (InstanceView, error) {
-	var out InstanceView
-	err := c.doJSON(ctx, http.MethodGet, "/v1/instances/"+url.PathEscape(instanceID), nil, &out)
-	return out, err
-}
-
-func (c *HTTPClient) ListInstances(ctx context.Context) ([]InstanceView, error) {
-	var resp struct {
-		Instances []InstanceView `json:"instances"`
-	}
-	err := c.doJSON(ctx, http.MethodGet, RouteInstances, nil, &resp)
-	return resp.Instances, err
-}
-
-func (c *HTTPClient) StartInstance(ctx context.Context, instanceID string) (InstanceView, error) {
-	var out InstanceView
-	err := c.doJSON(ctx, http.MethodPost, "/v1/instances/"+url.PathEscape(instanceID)+"/start", nil, &out)
-	return out, err
-}
-
-func (c *HTTPClient) SuspendInstance(ctx context.Context, instanceID string) (InstanceView, error) {
-	var out InstanceView
-	err := c.doJSON(ctx, http.MethodPost, "/v1/instances/"+url.PathEscape(instanceID)+"/suspend", nil, &out)
-	return out, err
-}
-
-func (c *HTTPClient) StopInstance(ctx context.Context, instanceID string) (InstanceView, error) {
-	var out InstanceView
-	err := c.doJSON(ctx, http.MethodPost, "/v1/instances/"+url.PathEscape(instanceID)+"/stop", nil, &out)
-	return out, err
-}
-
-func (c *HTTPClient) DeleteInstance(ctx context.Context, instanceID string) error {
-	return c.doJSON(ctx, http.MethodDelete, "/v1/instances/"+url.PathEscape(instanceID), nil, nil)
-}
-
 func (c *HTTPClient) ListNodes(ctx context.Context) ([]NodeView, error) {
 	var resp struct {
 		Nodes []NodeView `json:"nodes"`
@@ -146,18 +104,20 @@ func (c *HTTPClient) ArchiveNode(ctx context.Context, nodeID string) (NodeView, 
 	return out, err
 }
 
-func (c *HTTPClient) RegisterHost(ctx context.Context, hostID, baseURL, provider string) (HostView, error) {
-	var out HostView
-	err := c.doJSON(ctx, http.MethodPost, RouteHostsRegister, map[string]string{
-		"hostId":   hostID,
-		"baseUrl":  baseURL,
-		"provider": provider,
-	}, &out)
-	return out, err
+func (c *HTTPClient) ListRelays(ctx context.Context) ([]RelayView, error) {
+	var resp struct {
+		Relays []RelayView `json:"relays"`
+	}
+	err := c.doJSON(ctx, http.MethodGet, RouteRelays, nil, &resp)
+	return resp.Relays, err
 }
 
-func (c *HTTPClient) TunnelBase(instanceID string) string {
-	return fmt.Sprintf("%s/v1/instances/%s/proxy", c.baseURL, url.PathEscape(instanceID))
+func (c *HTTPClient) ListConsoleModules(ctx context.Context) ([]ConsoleModuleNav, error) {
+	var resp struct {
+		Modules []ConsoleModuleNav `json:"modules"`
+	}
+	err := c.doJSON(ctx, http.MethodGet, RouteConsoleModules, nil, &resp)
+	return resp.Modules, err
 }
 
 func (c *HTTPClient) doJSON(ctx context.Context, method, path string, in, out any) error {

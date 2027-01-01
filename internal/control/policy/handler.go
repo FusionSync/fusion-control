@@ -3,7 +3,7 @@ package policy
 import (
 	"context"
 
-	"github.com/harness-sandbox/harness-sandbox/internal/control/store"
+	"github.com/FusionSync/harness-control/internal/control/store"
 )
 
 // EvalFunc invokes the core policy engine's standard priority ACL evaluation pipeline:

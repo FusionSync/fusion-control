@@ -46,7 +46,7 @@ func ExtractRawEd25519PublicKey(publicKey []byte) ([]byte, error) {
 }
 
 // DeriveDeviceNetID deterministically derives `dn_<sha256(raw32BPub)[:32]>`
-// matching packages/harness-mesh/harness-shared/src/device-identity.ts byte-for-byte.
+// from the node's 32-byte raw Ed25519 public key.
 func DeriveDeviceNetID(publicKey []byte) (string, []byte, error) {
 	raw, err := ExtractRawEd25519PublicKey(publicKey)
 	if err != nil {
@@ -99,4 +99,30 @@ func DecodeFlexibleBytes(raw string) ([]byte, error) {
 		return b, nil
 	}
 	return []byte(raw), nil
+}
+
+// normalizeDERPNodePublic parses a Tailscale derper NodePublic string
+// ("nodekey:<64-hex>", "<64-hex>", or base64 32-byte key) into canonical lowercase
+// 64-char hex and 32 raw bytes.
+func normalizeDERPNodePublic(raw string) (string, []byte, bool) {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return "", nil, false
+	}
+	if strings.HasPrefix(strings.ToLower(s), "nodekey:") {
+		s = strings.TrimSpace(s[len("nodekey:"):])
+	}
+	if len(s) == 64 {
+		b, err := hex.DecodeString(s)
+		if err == nil && len(b) == 32 {
+			return strings.ToLower(s), b, true
+		}
+	}
+	if b, err := base64.StdEncoding.DecodeString(s); err == nil && len(b) == 32 {
+		return hex.EncodeToString(b), b, true
+	}
+	if b, err := base64.RawURLEncoding.DecodeString(s); err == nil && len(b) == 32 {
+		return hex.EncodeToString(b), b, true
+	}
+	return "", nil, false
 }

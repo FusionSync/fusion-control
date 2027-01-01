@@ -40,18 +40,18 @@ type ChallengeResponse struct {
 
 // RegisterRequest registers (or re-registers) a node with a signed nonce.
 type RegisterRequest struct {
-	TerminalID   string   `json:"terminal_id"`
-	InstanceID   string   `json:"instance_id,omitempty"`
-	DeviceNetID  string   `json:"device_net_id"`
-	PublicKey    string   `json:"public_key"`
-	Nonce        string   `json:"nonce"`
-	Signature    string   `json:"signature"`
-	BootID       string   `json:"boot_id"`
-	Kind         string   `json:"kind,omitempty"`
-	DisplayName  string   `json:"display_name,omitempty"`
-	Hostname     string   `json:"hostname,omitempty"`
-	Capabilities []string `json:"capabilities,omitempty"`
-	Endpoints    []string `json:"endpoints,omitempty"`
+	TerminalID   string         `json:"terminal_id"`
+	DeviceNetID  string         `json:"device_net_id"`
+	PublicKey    string         `json:"public_key"`
+	Nonce        string         `json:"nonce"`
+	Signature    string         `json:"signature"`
+	BootID       string         `json:"boot_id"`
+	Kind         string         `json:"kind,omitempty"`
+	DisplayName  string         `json:"display_name,omitempty"`
+	Hostname     string         `json:"hostname,omitempty"`
+	Capabilities []string       `json:"capabilities,omitempty"`
+	Endpoints    []string       `json:"endpoints,omitempty"`
+	Extra        map[string]any `json:"extra,omitempty"`
 }
 
 // ControlPlane is the realtime WebSocket signaling credential.
@@ -68,10 +68,13 @@ type ICEServer struct {
 	Credential string   `json:"credential,omitempty"`
 }
 
-// RelayService is a libp2p circuit-relay-v2 service entry.
+// RelayService describes a DERP relay service entry returned to DeviceNet clients.
 type RelayService struct {
 	ID         string   `json:"id"`
-	Multiaddrs []string `json:"multiaddrs"`
+	Kind       string   `json:"kind,omitempty"`
+	URL        string   `json:"url,omitempty"`
+	Region     string   `json:"region,omitempty"`
+	Multiaddrs []string `json:"multiaddrs,omitempty"`
 }
 
 // RegisterResponse is returned by /devicenet/register.

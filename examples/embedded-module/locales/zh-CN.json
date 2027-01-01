@@ -1,0 +1,7 @@
+{
+  "cap.domain.notes.description": "共享团队笔记（嵌入式模块示例）",
+  "cap.notes.read.label": "读取笔记",
+  "cap.notes.read.description": "读取节点上的共享笔记",
+  "cap.notes.write.label": "写入笔记",
+  "cap.notes.write.description": "在节点上创建或编辑共享笔记"
+}

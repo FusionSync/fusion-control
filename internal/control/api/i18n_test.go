@@ -128,7 +128,7 @@ func TestAPII18nErrorMessagesAndCapabilities(t *testing.T) {
 		t.Fatalf("GET en capabilities failed: %d", st)
 	}
 	enDomDesc, enLabel, enDesc := findCap(enCaps, "mesh", "connect")
-	if enDomDesc != "DeviceNet peer-to-peer and relayed mesh networking" || enLabel != "Connect Peer" || enDesc != "Establish DeviceNet connection and signal peer" {
+	if enDomDesc != "DeviceNet peer-to-peer and DERP-relayed mesh networking" || enLabel != "Connect Peer" || enDesc != "Establish DeviceNet connection and signal peer" {
 		t.Fatalf("en mesh:connect mismatch: dom=%q label=%q desc=%q", enDomDesc, enLabel, enDesc)
 	}
 
@@ -137,7 +137,7 @@ func TestAPII18nErrorMessagesAndCapabilities(t *testing.T) {
 		t.Fatalf("GET zh capabilities failed: %d", st)
 	}
 	zhDomDesc, zhLabel, zhDesc := findCap(zhCaps, "mesh", "connect")
-	if zhDomDesc != "DeviceNet 点对点与中继网格通信能力" || zhLabel != "建立节点连接" || zhDesc != "建立 DeviceNet 连接并向对端发送信令" {
+	if zhDomDesc != "DeviceNet 点对点与 DERP 中继网格通信能力" || zhLabel != "建立节点连接" || zhDesc != "建立 DeviceNet 连接并向对端发送信令" {
 		t.Fatalf("zh mesh:connect mismatch: dom=%q label=%q desc=%q", zhDomDesc, zhLabel, zhDesc)
 	}
 
@@ -155,13 +155,6 @@ func TestAPII18nErrorMessagesAndCapabilities(t *testing.T) {
 	_, defLabel, _ := findCap(noLangCaps, "mesh", "connect")
 	if defLabel != "Connect Peer" {
 		t.Fatalf("missing Accept-Language should default to English, got %q", defLabel)
-	}
-
-	// DSH extension capabilities are also localized dynamically via extension i18n registration
-	_, enDshLabel, _ := findCap(enCaps, "dsh", "route:terminal/*")
-	_, zhDshLabel, _ := findCap(zhCaps, "dsh", "route:terminal/*")
-	if enDshLabel != "Interactive Terminals" || zhDshLabel != "交互式终端" {
-		t.Fatalf("DSH extension capability localization mismatch: en=%q zh=%q", enDshLabel, zhDshLabel)
 	}
 
 	// 4. POST /v1/policy/ticket missing domain returns localized 400 in en-US and zh-CN

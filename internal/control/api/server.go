@@ -4,24 +4,24 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"sort"
 	"strings"
+	"sync"
 
 	"github.com/gin-gonic/gin"
 	"github.com/go-playground/validator/v10"
 	"github.com/google/uuid"
 
-	"github.com/harness-sandbox/harness-sandbox/internal/control/auth"
-	"github.com/harness-sandbox/harness-sandbox/internal/control/console"
-	ctli18n "github.com/harness-sandbox/harness-sandbox/internal/control/i18n"
-	"github.com/harness-sandbox/harness-sandbox/internal/control/ice"
-	"github.com/harness-sandbox/harness-sandbox/internal/control/instance"
-	"github.com/harness-sandbox/harness-sandbox/internal/control/mesh"
-	"github.com/harness-sandbox/harness-sandbox/internal/control/policy"
-	"github.com/harness-sandbox/harness-sandbox/internal/control/signal"
-	"github.com/harness-sandbox/harness-sandbox/internal/control/store"
-	"github.com/harness-sandbox/harness-sandbox/pkg/sdk/controlv1"
-	"github.com/harness-sandbox/harness-sandbox/pkg/sdk/meshv1"
-	"github.com/harness-sandbox/harness-sandbox/pkg/sdk/supervisorv1"
+	"github.com/FusionSync/harness-control/internal/control/auth"
+	"github.com/FusionSync/harness-control/internal/control/console"
+	ctli18n "github.com/FusionSync/harness-control/internal/control/i18n"
+	"github.com/FusionSync/harness-control/internal/control/ice"
+	"github.com/FusionSync/harness-control/internal/control/mesh"
+	"github.com/FusionSync/harness-control/internal/control/policy"
+	"github.com/FusionSync/harness-control/internal/control/signal"
+	"github.com/FusionSync/harness-control/internal/control/store"
+	"github.com/FusionSync/harness-control/pkg/sdk/controlv1"
+	"github.com/FusionSync/harness-control/pkg/sdk/meshv1"
 )
 
 const ctxPrincipalKey = "harness.principal"
@@ -29,30 +29,41 @@ const ctxPrincipalKey = "harness.principal"
 // ReadinessChecker verifies backing infrastructure (DB + optional Redis).
 type ReadinessChecker func(ctx context.Context) error
 
-// Deps bundles all domain services required by the Gin HTTP server.
+// ResourceOwnerChecker verifies whether principal p owns a custom module resource.
+type ResourceOwnerChecker func(ctx context.Context, p auth.Principal, resourceID string) (bool, error)
+
+// Deps bundles all L1 connectivity domain services required by the Gin HTTP server.
 type Deps struct {
-	Auth            *auth.Service
-	Mesh            *mesh.Service
-	ICE             *ice.Service
-	Policy          *policy.Engine
-	Signal          *signal.Hub
-	Instances       *instance.Service
-	Hosts           *instance.HostRegistry
-	I18n            *ctli18n.Catalog
-	SupervisorToken string
-	CompatPrefixes  []string
-	Readiness       ReadinessChecker
+	Auth              *auth.Service
+	Mesh              *mesh.Service
+	ICE               *ice.Service
+	Policy            *policy.Engine
+	Signal            *signal.Hub
+	I18n              *ctli18n.Catalog
+	CompatPrefixes    []string
+	Readiness         ReadinessChecker
+	DERPVerifyEnabled bool
+	DERPVerifyToken   string
+	DERPVerifyMode    string
 }
 
-// Server is the Gin-powered harness-control v2 HTTP API server.
+// Server is the Gin-powered harness-control HTTP API server.
 type Server struct {
 	deps     Deps
 	engine   *gin.Engine
 	validate *validator.Validate
-	proxy    *dataPlaneProxy
+
+	v1Group     *gin.RouterGroup
+	authedGroup *gin.RouterGroup
+	adminGroup  *gin.RouterGroup
+
+	extMu          sync.RWMutex
+	consoleModules []controlv1.ConsoleModuleNav
+	extHandlers    map[string]http.Handler
+	ownerCheckers  map[string]ResourceOwnerChecker
 }
 
-// NewServer builds the Gin engine and mounts all 7 clean business route groups.
+// NewServer builds the Gin engine and mounts all L1 connectivity control-plane routes.
 func NewServer(deps Deps) *Server {
 	gin.SetMode(gin.ReleaseMode)
 	r := gin.New()
@@ -64,15 +75,11 @@ func NewServer(deps Deps) *Server {
 	}
 
 	s := &Server{
-		deps:     deps,
-		engine:   r,
-		validate: validator.New(),
-	}
-	s.proxy = newDataPlaneProxy(s)
-	if deps.Instances != nil {
-		deps.Instances.SetOnCloseProxy(func(id uuid.UUID) {
-			s.proxy.CloseAll(id.String())
-		})
+		deps:          deps,
+		engine:        r,
+		validate:      validator.New(),
+		extHandlers:   make(map[string]http.Handler),
+		ownerCheckers: make(map[string]ResourceOwnerChecker),
 	}
 
 	s.registerRoutes()
@@ -82,12 +89,102 @@ func NewServer(deps Deps) *Server {
 // Handler returns the http.Handler interface of the Gin engine.
 func (s *Server) Handler() http.Handler { return s.engine }
 
-// Engine returns the underlying *gin.Engine (used for route introspection / OpenAPI alignment).
+// Engine returns the underlying *gin.Engine (used for route introspection / embedding).
 func (s *Server) Engine() *gin.Engine { return s.engine }
 
-// CloseProxyConnections immediately severs all live proxy streams and WS for an instance.
-func (s *Server) CloseProxyConnections(instanceID uuid.UUID) int {
-	return s.proxy.CloseAll(instanceID.String())
+// PublicV1Group returns the unauthenticated /v1 router group for embedded modules.
+func (s *Server) PublicV1Group() *gin.RouterGroup { return s.v1Group }
+
+// AuthedV1Group returns the authenticated /v1 router group for embedded modules.
+func (s *Server) AuthedV1Group() *gin.RouterGroup { return s.authedGroup }
+
+// AdminV1Group returns the admin-only /v1 router group for embedded modules.
+func (s *Server) AdminV1Group() *gin.RouterGroup { return s.adminGroup }
+
+// PrincipalFromContext extracts the authenticated Principal from a Gin context.
+func PrincipalFromContext(c *gin.Context) (auth.Principal, bool) {
+	if c == nil {
+		return auth.Principal{}, false
+	}
+	v, ok := c.Get(ctxPrincipalKey)
+	if !ok {
+		return auth.Principal{}, false
+	}
+	p, ok := v.(auth.Principal)
+	return p, ok
+}
+
+// WriteError writes a localized JSON error response using the standard controlv1.Error envelope.
+func WriteError(c *gin.Context, status int, code, msg string) {
+	writeErr(c, status, code, msg)
+}
+
+// RegisterConsoleNav appends console navigation entries exposed via GET /v1/console/modules.
+func (s *Server) RegisterConsoleNav(entries ...controlv1.ConsoleModuleNav) {
+	s.extMu.Lock()
+	defer s.extMu.Unlock()
+	for _, e := range entries {
+		e.Module = strings.TrimSpace(e.Module)
+		e.Path = strings.TrimSpace(e.Path)
+		e.Label = strings.TrimSpace(e.Label)
+		if e.Module == "" || e.Label == "" {
+			continue
+		}
+		if e.Path == "" {
+			e.Path = "/console/ext/" + e.Module + "/"
+		}
+		if e.ID == "" {
+			e.ID = e.Module + ":" + e.Path
+		}
+		// Replace existing entry with same ID idempotently.
+		replaced := false
+		for i := range s.consoleModules {
+			if s.consoleModules[i].ID == e.ID {
+				s.consoleModules[i] = e
+				replaced = true
+				break
+			}
+		}
+		if !replaced {
+			s.consoleModules = append(s.consoleModules, e)
+		}
+	}
+	sort.SliceStable(s.consoleModules, func(i, j int) bool {
+		if s.consoleModules[i].Order != s.consoleModules[j].Order {
+			return s.consoleModules[i].Order < s.consoleModules[j].Order
+		}
+		return s.consoleModules[i].ID < s.consoleModules[j].ID
+	})
+}
+
+// RegisterConsoleExtensionHandler mounts an http.Handler under /console/ext/<module>/*.
+func (s *Server) RegisterConsoleExtensionHandler(module string, h http.Handler) {
+	mod := strings.TrimSpace(module)
+	if mod == "" || h == nil {
+		return
+	}
+	s.extMu.Lock()
+	s.extHandlers[mod] = h
+	s.extMu.Unlock()
+}
+
+// RegisterResourceOwnerChecker registers a custom resource ownership validator for non-admin
+// policy rule management targeting a module-defined resource_type.
+func (s *Server) RegisterResourceOwnerChecker(resourceType string, fn ResourceOwnerChecker) {
+	rt := strings.TrimSpace(resourceType)
+	if rt == "" || fn == nil {
+		return
+	}
+	s.extMu.Lock()
+	s.ownerCheckers[rt] = fn
+	s.extMu.Unlock()
+}
+
+func (s *Server) lookupExtHandler(module string) (http.Handler, bool) {
+	s.extMu.RLock()
+	defer s.extMu.RUnlock()
+	h, ok := s.extHandlers[module]
+	return h, ok
 }
 
 func (s *Server) registerRoutes() {
@@ -105,8 +202,11 @@ func (s *Server) registerRoutes() {
 		c.JSON(http.StatusOK, gin.H{"status": "ready"})
 	})
 
-	// Embedded web console (/ -> /console/, /console, /console/*filepath SPA).
-	console.Mount(s.engine)
+	// Optional Tailscale derper --verify-client-url endpoint (gated by config flag).
+	s.engine.POST(controlv1.RouteDERPVerify, s.handleDERPVerify)
+
+	// Embedded web console (/ -> /console/, /console, /console/*filepath SPA + /console/ext/<mod>/*).
+	console.MountWithExtensions(s.engine, s.lookupExtHandler)
 
 	// Signaling WebSocket (authenticates via channel JWT).
 	if s.deps.Signal != nil {
@@ -116,6 +216,7 @@ func (s *Server) registerRoutes() {
 	}
 
 	v1 := s.engine.Group("/v1")
+	s.v1Group = v1
 
 	// 1. Auth (public setup/login + authenticated me/password)
 	v1.GET("/auth/setup-status", s.handleSetupStatus)
@@ -127,6 +228,9 @@ func (s *Server) registerRoutes() {
 
 	// Authenticated /v1 group
 	authed := v1.Group("", s.authMiddleware())
+	s.authedGroup = authed
+	admin := authed.Group("", s.requireAdmin())
+	s.adminGroup = admin
 	{
 		// 1. Auth (authenticated)
 		authed.GET("/auth/me", s.handleAuthMe)
@@ -147,7 +251,7 @@ func (s *Server) registerRoutes() {
 		authed.PATCH("/nodes/:id", s.handleUpdateNode)
 		authed.POST("/nodes/:id/archive", s.handleArchiveNode)
 
-		// 4. Relays
+		// 4. Relays (DERP primary + STUN/TURN)
 		authed.GET("/relays", s.handleListRelays)
 		authed.POST("/relays", s.requireAdmin(), s.handleCreateRelay)
 		authed.PATCH("/relays/:id", s.requireAdmin(), s.handleUpdateRelay)
@@ -157,21 +261,7 @@ func (s *Server) registerRoutes() {
 		authed.GET("/connections", s.handleListConnections)
 		authed.POST("/connections/report", s.handleReportConnection)
 
-		// 6. Instances & Fixed-Container Hosts
-		authed.GET("/instances", s.handleListInstances)
-		authed.POST("/instances", s.handleCreateInstance)
-		authed.GET("/instances/:id", s.handleGetInstance)
-		authed.DELETE("/instances/:id", s.handleDeleteInstance)
-		authed.POST("/instances/:id/start", s.handleStartInstance)
-		authed.POST("/instances/:id/suspend", s.handleSuspendInstance)
-		authed.POST("/instances/:id/stop", s.handleStopInstance)
-		authed.Any("/instances/:id/proxy/*path", s.handleInstanceProxy)
-
-		authed.GET("/hosts", s.handleListHosts)
-		authed.POST("/hosts/register", s.requireAdmin(), s.handleRegisterHost)
-		authed.POST("/hosts/heartbeat", s.requireAdmin(), s.handleHeartbeatHost)
-
-		// 7. Extensible Policy Center
+		// 6. Extensible Policy Center
 		authed.GET("/policies", s.handleListPolicies)
 		authed.POST("/policies", s.handleUpsertPolicy)
 		authed.PATCH("/policies/:id", s.handleUpdatePolicy)
@@ -179,6 +269,9 @@ func (s *Server) registerRoutes() {
 		authed.GET("/policy/capabilities", s.handleListCapabilities)
 		authed.POST("/policy/capabilities", s.requireAdmin(), s.handleRegisterCapabilities)
 		authed.POST("/policy/ticket", s.handleIssuePolicyTicket)
+
+		// 7. Console Extension Navigation
+		authed.GET("/console/modules", s.handleListConsoleModules)
 	}
 
 	// DeviceNet client wire protocol mounted at /v1/mesh + optional compat prefixes (e.g. /client).
@@ -299,11 +392,6 @@ func parseUUIDParam(c *gin.Context, name string) (uuid.UUID, bool) {
 }
 
 func mapDomainErr(c *gin.Context, err error) {
-	var supErr *supervisorv1.APIError
-	if errors.As(err, &supErr) {
-		writeErr(c, supErr.StatusCode, string(supErr.Err.Code), supErr.Err.Message)
-		return
-	}
 	switch {
 	case errors.Is(err, auth.ErrInvalidCredential):
 		writeLocalizedErr(c, http.StatusUnauthorized, "unauthenticated", "err.invalid_credential", nil, err.Error())
@@ -327,8 +415,6 @@ func mapDomainErr(c *gin.Context, err error) {
 		} else {
 			writeLocalizedErr(c, http.StatusBadRequest, "bad_request", "err.policy_invalid_rule", nil, err.Error())
 		}
-	case errors.Is(err, instance.ErrUnsupportedProvider):
-		writeLocalizedErr(c, http.StatusBadRequest, "bad_request", "err.unsupported_provider", nil, err.Error())
 	case errors.Is(err, mesh.ErrInvalidInput):
 		writeLocalizedErr(c, http.StatusBadRequest, "bad_request", "err.bad_request", nil, err.Error())
 	case errors.Is(err, mesh.ErrBadProof):
@@ -344,7 +430,7 @@ func mapDomainErr(c *gin.Context, err error) {
 		} else {
 			writeLocalizedErr(c, http.StatusForbidden, "forbidden", "err.forbidden", nil, err.Error())
 		}
-	case errors.Is(err, auth.ErrForbidden), errors.Is(err, instance.ErrForbidden):
+	case errors.Is(err, auth.ErrForbidden):
 		writeLocalizedErr(c, http.StatusForbidden, "forbidden", "err.forbidden", nil, err.Error())
 	case errors.Is(err, auth.ErrUserNotFound):
 		writeLocalizedErr(c, http.StatusNotFound, "not_found", "err.user_not_found", nil, err.Error())
@@ -352,22 +438,14 @@ func mapDomainErr(c *gin.Context, err error) {
 		writeLocalizedErr(c, http.StatusNotFound, "not_found", "err.node_not_found", nil, err.Error())
 	case errors.Is(err, ice.ErrRelayNotFound):
 		writeLocalizedErr(c, http.StatusNotFound, "not_found", "err.relay_not_found", nil, err.Error())
-	case errors.Is(err, instance.ErrNotFound):
-		writeLocalizedErr(c, http.StatusNotFound, "not_found", "err.instance_not_found", nil, err.Error())
 	case errors.Is(err, policy.ErrRuleNotFound):
 		writeLocalizedErr(c, http.StatusNotFound, "not_found", "err.policy_not_found", nil, err.Error())
 	case errors.Is(err, policy.ErrRuleConflict):
 		writeLocalizedErr(c, http.StatusConflict, "conflict", "err.policy_conflict", nil, err.Error())
 	case errors.Is(err, mesh.ErrStaleBoot):
 		writeLocalizedErr(c, http.StatusConflict, "conflict", "err.stale_boot", nil, err.Error())
-	case errors.Is(err, instance.ErrConflict):
-		writeLocalizedErr(c, http.StatusConflict, "conflict", "err.instance_conflict", nil, err.Error())
 	case errors.Is(err, auth.ErrConflict):
 		writeLocalizedErr(c, http.StatusConflict, "conflict", "err.conflict", nil, err.Error())
-	case errors.Is(err, instance.ErrNoCapacity):
-		writeLocalizedErr(c, http.StatusServiceUnavailable, "no_capacity", "err.no_capacity", nil, err.Error())
-	case errors.Is(err, instance.ErrProviderNotImplemented):
-		writeLocalizedErr(c, http.StatusNotImplemented, "not_implemented", "err.not_implemented", nil, err.Error())
 	default:
 		// Detect unique / check constraint errors cleanly as 409/400.
 		msg := err.Error()

@@ -8,10 +8,9 @@ from typing import Any
 import httpx
 
 from harness_control.errors import raise_for_response
-from harness_control.models import HealthStatus
+from harness_control.models import ConsoleModuleNav, HealthStatus
 from harness_control.resources.auth import AsyncAuthResource, AuthResource
 from harness_control.resources.connections import AsyncConnectionsResource, ConnectionsResource
-from harness_control.resources.instances import AsyncInstancesResource, InstancesResource
 from harness_control.resources.nodes import AsyncNodesResource, NodesResource
 from harness_control.resources.policies import AsyncPoliciesResource, PoliciesResource
 from harness_control.resources.relays import AsyncRelaysResource, RelaysResource
@@ -122,7 +121,6 @@ class HarnessClient(_BaseClient):
         self.nodes = NodesResource(self)
         self.relays = RelaysResource(self)
         self.connections = ConnectionsResource(self)
-        self.instances = InstancesResource(self)
         self.policies = PoliciesResource(self)
 
     def __enter__(self) -> HarnessClient:
@@ -150,6 +148,13 @@ class HarnessClient(_BaseClient):
         """GET /readyz — unauthenticated readiness check."""
         data = self._request("GET", "/readyz", auth=False, accept_language=accept_language)
         return HealthStatus.model_validate(data)
+
+    def list_console_modules(
+        self, *, accept_language: str | None = None
+    ) -> list[ConsoleModuleNav]:
+        """GET /v1/console/modules — list console nav entries from embedded modules."""
+        data = self._request("GET", "/v1/console/modules", accept_language=accept_language)
+        return [ConsoleModuleNav.model_validate(item) for item in (data.get("modules") or [])]
 
     def _request(
         self,
@@ -213,7 +218,6 @@ class AsyncHarnessClient(_BaseClient):
         self.nodes = AsyncNodesResource(self)
         self.relays = AsyncRelaysResource(self)
         self.connections = AsyncConnectionsResource(self)
-        self.instances = AsyncInstancesResource(self)
         self.policies = AsyncPoliciesResource(self)
 
     async def __aenter__(self) -> AsyncHarnessClient:
@@ -241,6 +245,13 @@ class AsyncHarnessClient(_BaseClient):
         """GET /readyz — unauthenticated readiness check."""
         data = await self._request("GET", "/readyz", auth=False, accept_language=accept_language)
         return HealthStatus.model_validate(data)
+
+    async def list_console_modules(
+        self, *, accept_language: str | None = None
+    ) -> list[ConsoleModuleNav]:
+        """GET /v1/console/modules — list console nav entries from embedded modules."""
+        data = await self._request("GET", "/v1/console/modules", accept_language=accept_language)
+        return [ConsoleModuleNav.model_validate(item) for item in (data.get("modules") or [])]
 
     async def _request(
         self,

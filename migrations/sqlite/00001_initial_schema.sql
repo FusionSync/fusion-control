@@ -42,7 +42,7 @@ CREATE TABLE nodes (
 
 CREATE INDEX idx_nodes_owner_status ON nodes (owner_id, status);
 
--- 3. relay_endpoints
+-- 3. relay_endpoints (DERP primary relay + STUN/TURN)
 CREATE TABLE relay_endpoints (
     id          TEXT     PRIMARY KEY,
     created_at  DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -51,7 +51,7 @@ CREATE TABLE relay_endpoints (
     updated_by  TEXT     NULL,
     extra       TEXT     NOT NULL DEFAULT '{}',
     name        TEXT     NOT NULL,
-    kind        TEXT     NOT NULL CHECK (kind IN ('stun', 'turn', 'relay')),
+    kind        TEXT     NOT NULL CHECK (kind IN ('derp', 'stun', 'turn')),
     endpoint    TEXT     NOT NULL UNIQUE,
     region      TEXT     NOT NULL DEFAULT 'default',
     auth_config BLOB     NULL,
@@ -71,7 +71,7 @@ CREATE TABLE connection_records (
     dst_node_id    TEXT     NOT NULL,
     dst_owner_id   TEXT     NOT NULL,
     capability     TEXT     NOT NULL DEFAULT '',
-    path_kind      TEXT     NOT NULL CHECK (path_kind IN ('p2p', 'turn', 'relay')),
+    path_kind      TEXT     NOT NULL CHECK (path_kind IN ('lan', 'p2p', 'turn', 'derp', 'relay')),
     relay_endpoint TEXT     NOT NULL DEFAULT '',
     rtt_ms         INTEGER  NULL,
     status         TEXT     NOT NULL CHECK (status IN ('active', 'closed', 'rejected')),
@@ -85,31 +85,7 @@ CREATE INDEX idx_conn_records_src_started    ON connection_records (src_node_id,
 CREATE INDEX idx_conn_records_dst_started    ON connection_records (dst_node_id, started_at DESC);
 CREATE INDEX idx_conn_records_status_started ON connection_records (status, started_at DESC);
 
--- 5. instances (ZERO foreign key to nodes)
-CREATE TABLE instances (
-    id            TEXT     PRIMARY KEY,
-    created_at    DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    updated_at    DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    created_by    TEXT     NULL,
-    updated_by    TEXT     NULL,
-    extra         TEXT     NOT NULL DEFAULT '{}',
-    owner_id      TEXT     NOT NULL,
-    node_id       TEXT     NULL,
-    provider      TEXT     NOT NULL DEFAULT 'sandbox_slot' CHECK (provider IN ('sandbox_slot', 'k8s_container', 'cloud_vm')),
-    provider_ref  TEXT     NOT NULL DEFAULT '',
-    desired_state TEXT     NOT NULL DEFAULT 'running' CHECK (desired_state IN ('running', 'stopped')),
-    phase         TEXT     NOT NULL DEFAULT 'pending' CHECK (phase IN ('pending', 'running', 'suspended', 'stopped', 'error')),
-    lease_epoch   INTEGER  NOT NULL DEFAULT 1,
-    spec          TEXT     NOT NULL DEFAULT '{}'
-);
-
-CREATE UNIQUE INDEX idx_instances_node_id_unique
-    ON instances (node_id)
-    WHERE node_id IS NOT NULL;
-
-CREATE INDEX idx_instances_owner_phase ON instances (owner_id, phase);
-
--- 6. policy_rules
+-- 5. policy_rules
 CREATE TABLE policy_rules (
     id            TEXT     PRIMARY KEY,
     created_at    DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -138,7 +114,6 @@ CREATE INDEX idx_policy_rules_lookup
 -- +goose Down
 -- +goose StatementBegin
 DROP TABLE IF EXISTS policy_rules;
-DROP TABLE IF EXISTS instances;
 DROP TABLE IF EXISTS connection_records;
 DROP TABLE IF EXISTS relay_endpoints;
 DROP TABLE IF EXISTS nodes;

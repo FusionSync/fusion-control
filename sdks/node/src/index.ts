@@ -2,7 +2,6 @@ export { HarnessControlClient } from './client.js';
 export { HarnessAPIError, isHarnessAPIError } from './errors.js';
 export { AuthResource } from './resources/auth.js';
 export { ConnectionsResource } from './resources/connections.js';
-export { InstancesResource } from './resources/instances.js';
 export { NodesResource } from './resources/nodes.js';
 export { PoliciesResource } from './resources/policies.js';
 export { RelaysResource } from './resources/relays.js';
@@ -13,7 +12,7 @@ export type {
   ConnectionListResponse,
   ConnectionRecord,
   ConnectionStatus,
-  CreateInstanceRequest,
+  ConsoleModuleNav,
   CreatePolicyRequest,
   CreateRelayRequest,
   CreateUserRequest,
@@ -21,19 +20,8 @@ export type {
   FetchLike,
   HarnessControlClientOptions,
   HealthStatus,
-  HeartbeatHostRequest,
-  HostCapacity,
-  HostInfo,
-  Instance,
-  InstanceDesiredState,
-  InstanceLimits,
-  InstanceMount,
-  InstancePhase,
-  InstanceProvider,
-  InstanceSpec,
   IssuePolicyTicketRequest,
   ListConnectionsFilter,
-  ListInstancesFilter,
   ListNodesFilter,
   ListPoliciesFilter,
   ListRelaysFilter,
@@ -58,7 +46,6 @@ export type {
   PolicyTicketActionRule,
   PolicyTicketClaims,
   RegisterCapabilityRequest,
-  RegisterHostRequest,
   RelayAuthConfig,
   RelayEndpoint,
   RelayKind,

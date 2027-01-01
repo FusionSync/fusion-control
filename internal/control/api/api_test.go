@@ -6,6 +6,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -19,19 +20,19 @@ import (
 	"github.com/google/uuid"
 	"github.com/gorilla/websocket"
 
-	"github.com/harness-sandbox/harness-sandbox/internal/control/api"
-	"github.com/harness-sandbox/harness-sandbox/internal/control/auth"
-	dshext "github.com/harness-sandbox/harness-sandbox/internal/control/extensions/dsh"
-	ctli18n "github.com/harness-sandbox/harness-sandbox/internal/control/i18n"
-	"github.com/harness-sandbox/harness-sandbox/internal/control/ice"
-	"github.com/harness-sandbox/harness-sandbox/internal/control/instance"
-	"github.com/harness-sandbox/harness-sandbox/internal/control/lease"
-	"github.com/harness-sandbox/harness-sandbox/internal/control/mesh"
-	"github.com/harness-sandbox/harness-sandbox/internal/control/policy"
-	"github.com/harness-sandbox/harness-sandbox/internal/control/signal"
-	"github.com/harness-sandbox/harness-sandbox/internal/control/store"
-	"github.com/harness-sandbox/harness-sandbox/internal/pkg/clock"
-	"github.com/harness-sandbox/harness-sandbox/pkg/sdk/meshv1"
+	"github.com/FusionSync/harness-control/internal/control/api"
+	"github.com/FusionSync/harness-control/internal/control/auth"
+	"github.com/FusionSync/harness-control/internal/control/config"
+	ctli18n "github.com/FusionSync/harness-control/internal/control/i18n"
+	"github.com/FusionSync/harness-control/internal/control/ice"
+	"github.com/FusionSync/harness-control/internal/control/lease"
+	"github.com/FusionSync/harness-control/internal/control/mesh"
+	"github.com/FusionSync/harness-control/internal/control/policy"
+	"github.com/FusionSync/harness-control/internal/control/signal"
+	"github.com/FusionSync/harness-control/internal/control/store"
+	"github.com/FusionSync/harness-control/internal/pkg/clock"
+	"github.com/FusionSync/harness-control/pkg/sdk/controlv1"
+	"github.com/FusionSync/harness-control/pkg/sdk/meshv1"
 )
 
 type testEnv struct {
@@ -40,16 +41,17 @@ type testEnv struct {
 	db           *store.DB
 	redisMgr     *lease.RedisManager
 	policyEngine *policy.Engine
-	hosts        *instance.HostRegistry
 }
 
 type testEnvOptions struct {
-	enableDSH bool
+	derpVerifyEnabled bool
+	derpVerifyToken   string
+	derpVerifyMode    string
 }
 
 func newTestEnv(t *testing.T) *testEnv {
 	t.Helper()
-	return newTestEnvWithOptions(t, testEnvOptions{enableDSH: true})
+	return newTestEnvWithOptions(t, testEnvOptions{})
 }
 
 func newTestEnvWithOptions(t *testing.T, opts testEnvOptions) *testEnv {
@@ -66,8 +68,8 @@ func newTestEnvWithOptions(t *testing.T, opts testEnvOptions) *testEnv {
 		if err != nil {
 			t.Fatalf("open test postgres: %v", err)
 		}
-		// Clean tables for isolated test run on shared postgres test DB.
-		for _, tbl := range []string{"policy_rules", "instances", "connection_records", "relay_endpoints", "nodes", "users"} {
+		// Clean 5 core tables for isolated test runs on shared postgres test DB.
+		for _, tbl := range []string{"policy_rules", "connection_records", "relay_endpoints", "nodes", "users"} {
 			if err := db.GORM.Exec("DELETE FROM " + tbl).Error; err != nil {
 				t.Fatalf("clean table %s: %v", tbl, err)
 			}
@@ -82,7 +84,6 @@ func newTestEnvWithOptions(t *testing.T, opts testEnvOptions) *testEnv {
 
 	memPresence := lease.NewMemoryPresence(clk)
 	var (
-		leaseStore    lease.Store         = lease.NewMemoryStore(clk)
 		presenceStore lease.PresenceStore = memPresence
 		pairingStore  lease.PairingStore  = memPresence
 		redisMgr      *lease.RedisManager
@@ -100,7 +101,6 @@ func newTestEnvWithOptions(t *testing.T, opts testEnvOptions) *testEnv {
 			t.Fatalf("ping test redis: %v", err)
 		}
 		t.Cleanup(func() { _ = redisMgr.Close() })
-		leaseStore = redisMgr
 		presenceStore = redisMgr
 		pairingStore = redisMgr
 	}
@@ -136,42 +136,23 @@ func newTestEnvWithOptions(t *testing.T, opts testEnvOptions) *testEnv {
 	if err := meshSvc.RegisterPolicy(polEngine); err != nil {
 		t.Fatal(err)
 	}
-	if err := instance.RegisterPolicy(polEngine); err != nil {
-		t.Fatal(err)
+
+	verifyMode := opts.derpVerifyMode
+	if verifyMode == "" {
+		verifyMode = config.DERPVerifyModeExtraOrPubkey
 	}
-	hosts := instance.NewHostRegistry(clk)
-	provReg := instance.NewProviderRegistry()
-	if opts.enableDSH {
-		if err := dshext.Register(dshext.Options{
-			Policy:    polEngine,
-			Providers: provReg,
-			Hosts:     hosts,
-			I18n:      i18nCat,
-		}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	instSvc := instance.NewService(instance.Config{
-		DB:               db.GORM,
-		Leases:           leaseStore,
-		Hosts:            hosts,
-		ProviderRegistry: provReg,
-		Mesh:             meshSvc,
-		Policy:           polEngine,
-		Hub:              sigHub,
-		Clock:            clk,
-	})
 
 	srv := api.NewServer(api.Deps{
-		Auth:           authSvc,
-		Mesh:           meshSvc,
-		ICE:            iceSvc,
-		Policy:         polEngine,
-		Signal:         sigHub,
-		Instances:      instSvc,
-		Hosts:          hosts,
-		I18n:           i18nCat,
-		CompatPrefixes: []string{"/client"},
+		Auth:              authSvc,
+		Mesh:              meshSvc,
+		ICE:               iceSvc,
+		Policy:            polEngine,
+		Signal:            sigHub,
+		I18n:              i18nCat,
+		CompatPrefixes:    []string{"/client"},
+		DERPVerifyEnabled: opts.derpVerifyEnabled,
+		DERPVerifyToken:   opts.derpVerifyToken,
+		DERPVerifyMode:    verifyMode,
 		Readiness: func(rctx context.Context) error {
 			if err := db.Ping(rctx); err != nil {
 				return err
@@ -192,7 +173,6 @@ func newTestEnvWithOptions(t *testing.T, opts testEnvOptions) *testEnv {
 		db:           db,
 		redisMgr:     redisMgr,
 		policyEngine: polEngine,
-		hosts:        hosts,
 	}
 }
 
@@ -228,7 +208,7 @@ func doJSON(t *testing.T, method, url, token string, body any) (int, map[string]
 	return resp.StatusCode, out
 }
 
-func registerTestNode(t *testing.T, baseURL, token, terminalID, instanceID string) (nodeID string, deviceNetID string, regResp meshv1.RegisterResponse) {
+func registerTestNode(t *testing.T, baseURL, token, terminalID string, extra map[string]any) (nodeID string, deviceNetID string, pubKey ed25519.PublicKey, regResp meshv1.RegisterResponse) {
 	t.Helper()
 	pub, priv, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
@@ -252,9 +232,8 @@ func registerTestNode(t *testing.T, baseURL, token, terminalID, instanceID strin
 	nonceBytes, _ := base64.StdEncoding.DecodeString(nonceB64)
 	sigB64 := base64.StdEncoding.EncodeToString(ed25519.Sign(priv, nonceBytes))
 
-	rawBody, _ := json.Marshal(map[string]any{
+	payload := map[string]any{
 		"terminal_id":   terminalID,
-		"instance_id":   instanceID,
 		"device_net_id": dn,
 		"public_key":    pubB64,
 		"nonce":         nonceB64,
@@ -262,8 +241,12 @@ func registerTestNode(t *testing.T, baseURL, token, terminalID, instanceID strin
 		"boot_id":       "boot-" + terminalID,
 		"kind":          "desktop",
 		"display_name":  "Device " + terminalID,
-		"capabilities":  []string{"dsh-v2"},
-	})
+		"capabilities":  []string{"mesh-v1"},
+	}
+	if len(extra) > 0 {
+		payload["extra"] = extra
+	}
+	rawBody, _ := json.Marshal(payload)
 	req, _ := http.NewRequest(http.MethodPost, baseURL+"/v1/mesh/devicenet/register", bytes.NewReader(rawBody))
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("Content-Type", "application/json")
@@ -275,10 +258,10 @@ func registerTestNode(t *testing.T, baseURL, token, terminalID, instanceID strin
 	if err := json.NewDecoder(resp.Body).Decode(&regResp); err != nil {
 		t.Fatal(err)
 	}
-	return regResp.NodeID, dn, regResp
+	return regResp.NodeID, dn, pub, regResp
 }
 
-func TestFullV2ControlPlaneLifecycleAndInvariants(t *testing.T) {
+func TestFullControlPlaneLifecycleAndInvariants(t *testing.T) {
 	env := newTestEnv(t)
 	base := env.ts.URL
 
@@ -382,9 +365,20 @@ func TestFullV2ControlPlaneLifecycleAndInvariants(t *testing.T) {
 		t.Fatalf("expected 400 when resetting password on external user, got %d", st)
 	}
 
-	// 3. Relays: create TURN (encrypted auth_config) + STUN + Relay -> verify dynamic ice_servers coturn HMAC-SHA1!
+	// 3. Relays: create primary DERP + TURN (encrypted auth_config) + STUN -> verify dynamic register config!
+	st, derpResp := doJSON(t, http.MethodPost, base+"/v1/relays", adminTok, map[string]any{
+		"name":     "Primary DERP",
+		"kind":     "derp",
+		"endpoint": "http://10.0.0.5/derp",
+		"region":   "dc-1",
+		"weight":   300,
+	})
+	if st != http.StatusCreated || derpResp["kind"] != "derp" {
+		t.Fatalf("create derp relay failed: %d %v", st, derpResp)
+	}
+
 	st, relayResp := doJSON(t, http.MethodPost, base+"/v1/relays", adminTok, map[string]any{
-		"name":     "Primary TURN",
+		"name":     "Secondary TURN",
 		"kind":     "turn",
 		"endpoint": "turn:turn.example.com:3478?transport=udp",
 		"region":   "ap-east",
@@ -401,14 +395,20 @@ func TestFullV2ControlPlaneLifecycleAndInvariants(t *testing.T) {
 	}
 
 	// 4. Nodes + DeviceNet + WS Signaling + Archive (never hard delete)
-	aliceNodeID, _, aliceReg := registerTestNode(t, base, adminTok, "alice-desk", "")
+	aliceNodeID, _, _, aliceReg := registerTestNode(t, base, adminTok, "alice-desk", nil)
+	if len(aliceReg.RelayURLs) != 1 || aliceReg.RelayURLs[0] != "http://10.0.0.5/derp" {
+		t.Fatalf("expected DERP relay URL in register response, got %+v", aliceReg.RelayURLs)
+	}
+	if len(aliceReg.RelayServices) != 1 || aliceReg.RelayServices[0].Kind != "derp" || aliceReg.RelayServices[0].URL != "http://10.0.0.5/derp" {
+		t.Fatalf("expected DERP RelayService in register response, got %+v", aliceReg.RelayServices)
+	}
 	if len(aliceReg.ICEServers) == 0 || aliceReg.ICEServers[0].Username == "" {
 		t.Fatalf("expected dynamic TURN credentials from relay_endpoints: %+v", aliceReg.ICEServers)
 	}
 	if !ice.VerifyTURNCredential([]byte("super-coturn-secret"), aliceReg.ICEServers[0].Username, aliceReg.ICEServers[0].Credential, time.Now().UTC()) {
 		t.Fatalf("coturn TURN HMAC-SHA1 verification failed for %+v", aliceReg.ICEServers[0])
 	}
-	bobNodeID, _, _ := registerTestNode(t, base, bobTok, "bob-desk", "")
+	bobNodeID, _, _, _ := registerTestNode(t, base, bobTok, "bob-desk", nil)
 
 	// Connect Alice to gorilla/websocket signaling hub
 	wsConn, _, err := websocket.DefaultDialer.Dial(aliceReg.ControlPlane.WebsocketURL+"?token="+aliceReg.ControlPlane.Token, nil)
@@ -417,8 +417,8 @@ func TestFullV2ControlPlaneLifecycleAndInvariants(t *testing.T) {
 	}
 	defer wsConn.Close()
 
-	// 5. Policy Center: 4 Iron Laws + Source Priority + Dynamic DSH Capability Registry + Signed Ticket
-	// Before any policy rule, Bob (non-owner) is DENIED signaling Alice's node (Iron Law #4)
+	// 5. Policy Center: Source Priority + Deny-Overrides + Dynamic Runtime Capability Registration + Signed Ticket
+	// Before any policy rule, Bob (non-owner) is DENIED signaling Alice's node
 	st, _ = doJSON(t, http.MethodPost, base+"/v1/mesh/devicenet/signal", bobTok, map[string]any{
 		"from_terminal_id": "bob-desk",
 		"to_terminal_id":   "alice-desk",
@@ -460,7 +460,7 @@ func TestFullV2ControlPlaneLifecycleAndInvariants(t *testing.T) {
 		t.Fatalf("expected WS signal delivery, got %q err=%v", string(msgBytes), err)
 	}
 
-	// Admin creates a DENY rule with extra.reason -> Iron Law #2 (Deny ALWAYS overrides, even over owner allow!)
+	// Admin creates a DENY rule with extra.reason -> Deny ALWAYS overrides, even over owner allow!
 	st, denyRule := doJSON(t, http.MethodPost, base+"/v1/policies", adminTok, map[string]any{
 		"source":       "admin",
 		"domain":       "mesh",
@@ -494,61 +494,79 @@ func TestFullV2ControlPlaneLifecycleAndInvariants(t *testing.T) {
 		t.Fatalf("expected 403 with security_quarantine reason, got %d %v", st, errBody)
 	}
 
-	// Dynamic Policy Capability Registration + Fine-Grained DSH Route Rules + Signed Ticket!
+	// Bare L1 control plane exposes ONLY the core "mesh" domain by default!
 	st, capsBody := doJSON(t, http.MethodGet, base+"/v1/policy/capabilities", adminTok, nil)
-	if st != http.StatusOK || len(capsBody["domains"].([]any)) < 3 {
-		t.Fatalf("expected >=3 built-in domains (mesh, compute, dsh), got %d %v", st, capsBody)
-	}
-	// Register a new custom plugin domain dynamically at runtime!
-	st, _ = doJSON(t, http.MethodPost, base+"/v1/policy/capabilities", adminTok, map[string]any{
-		"domain":      "gpu_notebook",
-		"description": "Custom GPU notebook plugin capabilities",
-		"capabilities": []map[string]any{
-			{"action": "kernel:execute", "description": "Execute notebook cells"},
-		},
-	})
 	if st != http.StatusOK {
-		t.Fatalf("dynamic capability registration failed: %d", st)
+		t.Fatalf("list capabilities: %d %v", st, capsBody)
 	}
-	// Grant Bob DSH read-only file access with path restriction, but explicitly DENY terminal!
+	rawDomains := capsBody["domains"].([]any)
+	if len(rawDomains) != 1 || rawDomains[0].(map[string]any)["domain"] != "mesh" {
+		t.Fatalf("expected ONLY [mesh] built-in domain in L1 control plane, got %v", rawDomains)
+	}
+
+	// Dynamically register an external capability domain via POST /v1/policy/capabilities (idempotent).
+	extSpec := map[string]any{
+		"domain":      "remote_files",
+		"description": "External remote file access capabilities",
+		"capabilities": []map[string]any{
+			{"action": "files:read", "label": "Read Files", "conditions": []string{"paths", "readonly"}},
+			{"action": "shell:*", "label": "Shell Commands", "conditions": []string{"paths"}},
+		},
+	}
+	for i := 0; i < 2; i++ {
+		st, regCap := doJSON(t, http.MethodPost, base+"/v1/policy/capabilities", adminTok, extSpec)
+		if st != http.StatusOK || regCap["domain"] != "remote_files" {
+			t.Fatalf("dynamic capability registration attempt %d failed: %d %v", i+1, st, regCap)
+		}
+	}
+
+	// Fine-grained rules + strictest path/readonly intersection on signed Ed25519 ticket!
 	_, _ = doJSON(t, http.MethodPost, base+"/v1/policies", adminTok, map[string]any{
 		"source":       "owner",
-		"domain":       "dsh",
+		"domain":       "remote_files",
 		"subjectType":  "user",
 		"subjectId":    bobID,
 		"resourceType": "node",
 		"resourceId":   aliceNodeID,
-		"action":       "route:sidebar/files/read",
+		"action":       "files:read",
 		"effect":       "allow",
 		"conditions":   map[string]any{"paths": []string{"/workspace/docs", "/workspace/src"}, "readonly": true},
 	})
 	_, _ = doJSON(t, http.MethodPost, base+"/v1/policies", adminTok, map[string]any{
 		"source":       "external",
-		"domain":       "dsh",
+		"domain":       "remote_files",
 		"subjectType":  "user",
 		"subjectId":    bobID,
 		"resourceType": "node",
 		"resourceId":   aliceNodeID,
-		"action":       "route:sidebar/files/read",
+		"action":       "files:read",
 		"effect":       "allow",
 		"conditions":   map[string]any{"paths": []string{"/workspace/docs/public"}},
 	})
 	_, _ = doJSON(t, http.MethodPost, base+"/v1/policies", adminTok, map[string]any{
 		"source":       "admin",
-		"domain":       "dsh",
+		"domain":       "remote_files",
 		"subjectType":  "user",
 		"subjectId":    bobID,
 		"resourceType": "node",
 		"resourceId":   aliceNodeID,
-		"action":       "route:terminal/*",
+		"action":       "shell:*",
 		"effect":       "deny",
-		"extra":        map[string]any{"reason": "no_pty_for_guests"},
+		"extra":        map[string]any{"reason": "no_shell_for_guests"},
 	})
 
-	// Bob requests a signed DSH policy ticket for Alice's node -> verify EdDSA signature & strictest intersection!
+	// Missing domain on ticket request returns 400 validation_error
+	st, missingDom := doJSON(t, http.MethodPost, base+"/v1/policy/ticket", bobTok, map[string]any{
+		"nodeId": aliceNodeID,
+	})
+	if st != http.StatusBadRequest || missingDom["code"] != "validation_error" {
+		t.Fatalf("expected 400 validation_error when domain omitted on ticket, got %d %v", st, missingDom)
+	}
+
+	// Bob requests a signed policy ticket for Alice's node -> verify EdDSA signature & strictest intersection!
 	st, ticketResp := doJSON(t, http.MethodPost, base+"/v1/policy/ticket", bobTok, map[string]any{
 		"nodeId":    aliceNodeID,
-		"domain":    "dsh",
+		"domain":    "remote_files",
 		"sessionId": "sess-99",
 	})
 	if st != http.StatusOK {
@@ -558,7 +576,7 @@ func TestFullV2ControlPlaneLifecycleAndInvariants(t *testing.T) {
 	if err != nil {
 		t.Fatalf("verify Ed25519 policy ticket failed: %v", err)
 	}
-	if claims.Domain != "dsh" || claims.IsOwner {
+	if claims.Domain != "remote_files" || claims.IsOwner {
 		t.Fatalf("unexpected ticket claims: %+v", claims)
 	}
 	// Strictest path intersection of [/workspace/docs, /workspace/src] ∩ [/workspace/docs/public] = [/workspace/docs/public]!
@@ -569,20 +587,21 @@ func TestFullV2ControlPlaneLifecycleAndInvariants(t *testing.T) {
 		t.Fatalf("expected intersected readonly=true, got %+v", claims.Conditions)
 	}
 
-	// 6. Real Connection Audit: both /v1/connections/report and /v1/mesh/devicenet/audit/report write to connection_records!
+	// 6. Real Connection Audit: both /v1/connections/report (with derp path) and /v1/mesh/devicenet/audit/report
 	rtt := 18
 	st, connRec := doJSON(t, http.MethodPost, base+"/v1/connections/report", adminTok, map[string]any{
-		"connectionId": "conn-audit-1",
-		"srcNodeId":    bobNodeID,
-		"srcOwnerId":   bobID,
-		"dstNodeId":    aliceNodeID,
-		"dstOwnerId":   adminID,
-		"capability":   "dsh-v2",
-		"pathKind":     "p2p",
-		"rttMs":        rtt,
-		"status":       "active",
+		"connectionId":  "conn-audit-1",
+		"srcNodeId":     bobNodeID,
+		"srcOwnerId":    bobID,
+		"dstNodeId":     aliceNodeID,
+		"dstOwnerId":    adminID,
+		"capability":    "mesh-v1",
+		"pathKind":      "derp",
+		"relayEndpoint": "http://10.0.0.5/derp",
+		"rttMs":         rtt,
+		"status":        "active",
 	})
-	if st != http.StatusCreated || connRec["connectionId"] != "conn-audit-1" {
+	if st != http.StatusCreated || connRec["connectionId"] != "conn-audit-1" || connRec["pathKind"] != "derp" {
 		t.Fatalf("report connection failed: %d %v", st, connRec)
 	}
 	// Close it via DeviceNet wire audit/report!
@@ -597,63 +616,146 @@ func TestFullV2ControlPlaneLifecycleAndInvariants(t *testing.T) {
 	if st != http.StatusOK {
 		t.Fatalf("mesh audit report failed: %d", st)
 	}
-	st, connsResp := doJSON(t, http.MethodGet, base+"/v1/connections?status=closed&path_kind=p2p", adminTok, nil)
+	st, connsResp := doJSON(t, http.MethodGet, base+"/v1/connections?status=closed&path_kind=derp", adminTok, nil)
 	if st != http.StatusOK || len(connsResp["connections"].([]any)) != 1 {
-		t.Fatalf("expected 1 closed p2p connection record, got %d %v", st, connsResp)
+		t.Fatalf("expected 1 closed derp connection record, got %d %v", st, connsResp)
 	}
 
-	// 7. Instances: create instance, register node carrying instance_id -> auto-backfills instances.node_id (zero DB FK!),
-	// then DELETE instance -> archives the node (status='archived', row preserved!).
-	st, instResp := doJSON(t, http.MethodPost, base+"/v1/instances", adminTok, map[string]any{
-		"provider":     "sandbox_slot",
-		"desiredState": "running",
-		"spec": map[string]any{
-			"limits":               map[string]any{"cpu_milli": 2000, "memory_mib": 2048, "pids": 512},
-			"idle_suspend_seconds": 900,
-		},
-	})
-	if st != http.StatusCreated {
-		t.Fatalf("create instance failed: %d %v", st, instResp)
-	}
-	instID := instResp["id"].(string)
-
-	// Register a node carrying instance_id -> automatically backfills instances.node_id!
-	instNodeID, _, _ := registerTestNode(t, base, adminTok, "slot-term-1", instID)
-	st, instCheck := doJSON(t, http.MethodGet, base+"/v1/instances/"+instID, adminTok, nil)
-	if st != http.StatusOK || instCheck["nodeId"] != instNodeID {
-		t.Fatalf("expected instances.node_id auto-backfilled to %s, got %d %v", instNodeID, st, instCheck)
-	}
-
-	// Delete instance -> must archive instNodeID (NOT hard delete!)
-	st, _ = doJSON(t, http.MethodDelete, base+"/v1/instances/"+instID, adminTok, nil)
-	if st != http.StatusOK {
-		t.Fatalf("delete instance failed: %d", st)
-	}
-	st, archivedNode := doJSON(t, http.MethodGet, base+"/v1/nodes/"+instNodeID, adminTok, nil)
-	if st != http.StatusOK || archivedNode["status"] != store.NodeStatusArchived {
-		t.Fatalf("expected node %s to be preserved with status='archived', got %d %v", instNodeID, st, archivedNode)
-	}
-
-	// Also test explicit POST /v1/nodes/:id/archive preserves row and refuses re-registration!
+	// 7. Archive node preserves row (never hard deleted)
 	st, archAlice := doJSON(t, http.MethodPost, base+"/v1/nodes/"+aliceNodeID+"/archive", adminTok, nil)
 	if st != http.StatusOK || archAlice["status"] != store.NodeStatusArchived {
 		t.Fatalf("archive alice node failed: %d %v", st, archAlice)
-	}
-	// Reserved provider returns 501 cleanly
-	st, k8sInst := doJSON(t, http.MethodPost, base+"/v1/instances", adminTok, map[string]any{
-		"provider": "k8s_container",
-	})
-	if st != http.StatusCreated {
-		t.Fatalf("create k8s_container instance failed: %d", st)
-	}
-	st, _ = doJSON(t, http.MethodPost, base+"/v1/instances/"+k8sInst["id"].(string)+"/start", adminTok, nil)
-	if st != http.StatusNotImplemented {
-		t.Fatalf("expected 501 for reserved k8s_container provider start, got %d", st)
 	}
 
 	// Verify UUIDv7 format on generated IDs
 	if parsed, err := uuid.Parse(aliceNodeID); err != nil || parsed.Version() != 7 {
 		t.Fatalf("expected UUIDv7 for node id %q, got version %v", aliceNodeID, parsed.Version())
+	}
+}
+
+func TestDERPVerifyEndpoint(t *testing.T) {
+	// 1. Disabled by default (fail-closed: 404 + Allow=false)
+	disabledEnv := newTestEnvWithOptions(t, testEnvOptions{derpVerifyEnabled: false})
+	st, body := doJSON(t, http.MethodPost, disabledEnv.ts.URL+controlv1.RouteDERPVerify, "", map[string]any{
+		"NodePublic": "nodekey:" + strings.Repeat("aa", 32),
+		"Source":     "10.0.0.2",
+	})
+	if st != http.StatusNotFound || body["Allow"] != false {
+		t.Fatalf("expected 404 Allow=false when disabled, got %d %v", st, body)
+	}
+
+	// 2. Enabled with shared token & extra_or_pubkey matching
+	env := newTestEnvWithOptions(t, testEnvOptions{
+		derpVerifyEnabled: true,
+		derpVerifyToken:   "derper-shared-token",
+		derpVerifyMode:    config.DERPVerifyModeExtraOrPubkey,
+	})
+	base := env.ts.URL
+
+	st, setupResp := doJSON(t, http.MethodPost, base+"/v1/auth/setup", "", map[string]any{
+		"username": "derpadmin",
+		"password": "Secret123!",
+	})
+	if st != http.StatusCreated {
+		t.Fatalf("setup failed: %d", st)
+	}
+	adminTok := setupResp["token"].(string)
+
+	// Register node with an explicit Curve25519 derp_node_key in extra
+	derpKeyHex := strings.Repeat("1a", 32)
+	node1ID, _, node1Pub, _ := registerTestNode(t, base, adminTok, "derp-node-1", map[string]any{
+		"derp_node_key": "nodekey:" + derpKeyHex,
+	})
+
+	callVerify := func(headerToken string, payload any) (int, map[string]any) {
+		raw, _ := json.Marshal(payload)
+		req, _ := http.NewRequest(http.MethodPost, base+controlv1.RouteDERPVerify, bytes.NewReader(raw))
+		req.Header.Set("Content-Type", "application/json")
+		if headerToken != "" {
+			req.Header.Set("X-Derp-Verify-Token", headerToken)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		var out map[string]any
+		_ = json.NewDecoder(resp.Body).Decode(&out)
+		return resp.StatusCode, out
+	}
+
+	// Wrong/missing token -> 401 Allow=false
+	st, resp := callVerify("wrong-token", map[string]any{"NodePublic": "nodekey:" + derpKeyHex, "Source": "10.0.0.9"})
+	if st != http.StatusUnauthorized || resp["Allow"] != false {
+		t.Fatalf("expected 401 Allow=false with wrong token, got %d %v", st, resp)
+	}
+
+	// Valid extra.derp_node_key on active node -> 200 Allow=true
+	st, resp = callVerify("derper-shared-token", map[string]any{"NodePublic": "nodekey:" + derpKeyHex, "Source": "10.0.0.9"})
+	if st != http.StatusOK || resp["Allow"] != true {
+		t.Fatalf("expected 200 Allow=true for registered derp_node_key, got %d %v", st, resp)
+	}
+
+	// Direct 32-byte public_key hex match (extra_or_pubkey mode) -> 200 Allow=true
+	st, resp = callVerify("derper-shared-token", map[string]any{"NodePublic": "nodekey:" + hex.EncodeToString(node1Pub), "Source": "10.0.0.9"})
+	if st != http.StatusOK || resp["Allow"] != true {
+		t.Fatalf("expected 200 Allow=true for direct public_key match, got %d %v", st, resp)
+	}
+
+	// Unknown key -> 200 Allow=false
+	st, resp = callVerify("derper-shared-token", map[string]any{"NodePublic": "nodekey:" + strings.Repeat("ff", 32), "Source": "10.0.0.9"})
+	if st != http.StatusOK || resp["Allow"] != false {
+		t.Fatalf("expected 200 Allow=false for unknown key, got %d %v", st, resp)
+	}
+
+	// Archive node1 -> MUST immediately be denied (Allow=false)!
+	st, _ = doJSON(t, http.MethodPost, base+"/v1/nodes/"+node1ID+"/archive", adminTok, nil)
+	if st != http.StatusOK {
+		t.Fatalf("archive node1 failed: %d", st)
+	}
+	st, resp = callVerify("derper-shared-token", map[string]any{"NodePublic": "nodekey:" + derpKeyHex, "Source": "10.0.0.9"})
+	if st != http.StatusOK || resp["Allow"] != false {
+		t.Fatalf("expected 200 Allow=false for archived node, got %d %v", st, resp)
+	}
+}
+
+func TestConsoleModulesNavFiltering(t *testing.T) {
+	env := newTestEnv(t)
+	base := env.ts.URL
+
+	env.srv.RegisterConsoleNav(
+		controlv1.ConsoleModuleNav{ID: "pub-mod", Module: "notes", Group: "Extensions", Label: "Notes", Path: "/console/ext/notes/", AdminOnly: false, Order: 1},
+		controlv1.ConsoleModuleNav{ID: "adm-mod", Module: "ops", Group: "Extensions", Label: "Ops", Path: "/console/ext/ops/", AdminOnly: true, Order: 2},
+	)
+
+	st, setupResp := doJSON(t, http.MethodPost, base+"/v1/auth/setup", "", map[string]any{
+		"username": "modadmin",
+		"password": "Secret123!",
+	})
+	if st != http.StatusCreated {
+		t.Fatalf("setup failed: %d", st)
+	}
+	adminTok := setupResp["token"].(string)
+
+	_, _ = doJSON(t, http.MethodPost, base+"/v1/users", adminTok, map[string]any{
+		"username": "modmember",
+		"password": "MemberPass123!",
+	})
+	_, memberLogin := doJSON(t, http.MethodPost, base+"/v1/auth/login", "", map[string]any{
+		"username": "modmember",
+		"password": "MemberPass123!",
+	})
+	memberTok := memberLogin["token"].(string)
+
+	// Admin sees both modules
+	st, adminMods := doJSON(t, http.MethodGet, base+"/v1/console/modules", adminTok, nil)
+	if st != http.StatusOK || len(adminMods["modules"].([]any)) != 2 {
+		t.Fatalf("admin expected 2 modules, got %d %v", st, adminMods)
+	}
+	// Member sees only non-admin module
+	st, memberMods := doJSON(t, http.MethodGet, base+"/v1/console/modules", memberTok, nil)
+	if st != http.StatusOK || len(memberMods["modules"].([]any)) != 1 {
+		t.Fatalf("member expected 1 module, got %d %v", st, memberMods)
 	}
 }
 
@@ -762,8 +864,8 @@ func TestPolicyRulePatchLifecycleAndGuards(t *testing.T) {
 	})
 	bobTok := bobLogin["token"].(string)
 
-	aliceNodeID, _, _ := registerTestNode(t, base, adminTok, "patch-alice-node", "")
-	bobNodeID, _, _ := registerTestNode(t, base, bobTok, "patch-bob-node", "")
+	aliceNodeID, _, _, _ := registerTestNode(t, base, adminTok, "patch-alice-node", nil)
+	bobNodeID, _, _, _ := registerTestNode(t, base, bobTok, "patch-bob-node", nil)
 
 	// 1. Admin creates an admin rule with expiration
 	expStr := time.Now().UTC().Add(4 * time.Hour).Format(time.RFC3339)
@@ -814,8 +916,8 @@ func TestPolicyRulePatchLifecycleAndGuards(t *testing.T) {
 
 	// 4. Admin updates adminRule: changes domain/action/effect/conditions/extra and clears expiresAt=null
 	st, patched := doJSON(t, http.MethodPatch, base+"/v1/policies/"+adminRuleID, adminTok, map[string]any{
-		"domain":     "dsh",
-		"action":     "route:sidebar/files/read",
+		"domain":     "remote_files",
+		"action":     "files:read",
 		"effect":     "deny",
 		"conditions": map[string]any{"paths": []string{"/workspace/docs"}, "readonly": true},
 		"expiresAt":  nil,
@@ -824,7 +926,7 @@ func TestPolicyRulePatchLifecycleAndGuards(t *testing.T) {
 	if st != http.StatusOK {
 		t.Fatalf("admin PATCH rule failed: %d %v", st, patched)
 	}
-	if patched["domain"] != "dsh" || patched["action"] != "route:sidebar/files/read" || patched["effect"] != "deny" {
+	if patched["domain"] != "remote_files" || patched["action"] != "files:read" || patched["effect"] != "deny" {
 		t.Fatalf("unexpected patched fields: %v", patched)
 	}
 	if _, hasExp := patched["expiresAt"]; hasExp && patched["expiresAt"] != nil {
@@ -838,19 +940,19 @@ func TestPolicyRulePatchLifecycleAndGuards(t *testing.T) {
 	// 5. Unique 7-column key conflict returns 409 Conflict
 	st, secondRule := doJSON(t, http.MethodPost, base+"/v1/policies", adminTok, map[string]any{
 		"source":       "admin",
-		"domain":       "dsh",
+		"domain":       "remote_files",
 		"subjectType":  "user",
 		"subjectId":    bobID,
 		"resourceType": "node",
 		"resourceId":   aliceNodeID,
-		"action":       "route:terminal/*",
+		"action":       "shell:*",
 		"effect":       "allow",
 	})
 	if st != http.StatusOK {
 		t.Fatalf("create second rule failed: %d %v", st, secondRule)
 	}
 	st, _ = doJSON(t, http.MethodPatch, base+"/v1/policies/"+secondRule["id"].(string), adminTok, map[string]any{
-		"action": "route:sidebar/files/read",
+		"action": "files:read",
 	})
 	if st != http.StatusConflict {
 		t.Fatalf("expected 409 Conflict on 7-column key collision, got %d", st)
@@ -894,171 +996,5 @@ func TestPolicyRulePatchLifecycleAndGuards(t *testing.T) {
 	})
 	if st != http.StatusNotFound {
 		t.Fatalf("expected 404 for unknown policy rule id, got %d", st)
-	}
-}
-
-func TestDSHExtensionDisabledBareBaseAndDynamicRegistration(t *testing.T) {
-	env := newTestEnvWithOptions(t, testEnvOptions{enableDSH: false})
-	base := env.ts.URL
-
-	st, setupResp := doJSON(t, http.MethodPost, base+"/v1/auth/setup", "", map[string]any{
-		"username":    "bareadmin",
-		"password":    "Secret123!",
-		"displayName": "Bare Admin",
-	})
-	if st != http.StatusCreated {
-		t.Fatalf("setup failed: %d %v", st, setupResp)
-	}
-	adminTok := setupResp["token"].(string)
-
-	st, guestUser := doJSON(t, http.MethodPost, base+"/v1/users", adminTok, map[string]any{
-		"username":    "bareguest",
-		"password":    "GuestPass123!",
-		"displayName": "Bare Guest",
-	})
-	if st != http.StatusCreated {
-		t.Fatalf("create guest failed: %d %v", st, guestUser)
-	}
-	guestID := guestUser["id"].(string)
-	_, guestLogin := doJSON(t, http.MethodPost, base+"/v1/auth/login", "", map[string]any{
-		"username": "bareguest",
-		"password": "GuestPass123!",
-	})
-	guestTok := guestLogin["token"].(string)
-
-	// 1. Bare base exposes ONLY mesh and compute (0 dsh).
-	st, capsBody := doJSON(t, http.MethodGet, base+"/v1/policy/capabilities", adminTok, nil)
-	if st != http.StatusOK {
-		t.Fatalf("list capabilities: %d %v", st, capsBody)
-	}
-	rawDomains := capsBody["domains"].([]any)
-	domainNames := make([]string, 0, len(rawDomains))
-	for _, item := range rawDomains {
-		domainNames = append(domainNames, item.(map[string]any)["domain"].(string))
-	}
-	if len(domainNames) != 2 || domainNames[0] != "compute" || domainNames[1] != "mesh" {
-		t.Fatalf("expected ONLY [compute mesh] when DSH extension disabled, got %v", domainNames)
-	}
-
-	// 2. Creating sandbox_slot instance fails cleanly (400) because DSH extension is disabled.
-	st, errBody := doJSON(t, http.MethodPost, base+"/v1/instances", adminTok, map[string]any{
-		"provider": "sandbox_slot",
-	})
-	if st != http.StatusBadRequest {
-		t.Fatalf("expected 400 when sandbox_slot provider is disabled, got %d %v", st, errBody)
-	}
-
-	// 3. Register a node and verify POST /v1/policy/ticket rejects missing/empty domain with HTTP 400!
-	nodeID, _, _ := registerTestNode(t, base, adminTok, "bare-node-1", "")
-	st, missingDom := doJSON(t, http.MethodPost, base+"/v1/policy/ticket", adminTok, map[string]any{
-		"nodeId": nodeID,
-	})
-	if st != http.StatusBadRequest || missingDom["code"] != "validation_error" {
-		t.Fatalf("expected 400 validation_error when domain omitted on ticket, got %d %v", st, missingDom)
-	}
-
-	// 4. Dynamically register "dsh" via POST /v1/policy/capabilities (twice to verify idempotency!).
-	dshSpec := map[string]any{
-		"domain":      "dsh",
-		"description": "Dynamically registered DSH Gatekeeper capabilities",
-		"capabilities": []map[string]any{
-			{"action": "*", "label": "Full DSH Access", "conditions": []string{"paths", "readonly", "session_id"}},
-			{"action": "route:sidebar/files/read", "label": "Read Files", "conditions": []string{"paths", "readonly"}},
-			{"action": "route:terminal/*", "label": "Terminals", "conditions": []string{"paths"}},
-		},
-	}
-	for i := 0; i < 2; i++ {
-		st, regResp := doJSON(t, http.MethodPost, base+"/v1/policy/capabilities", adminTok, dshSpec)
-		if st != http.StatusOK || regResp["domain"] != "dsh" {
-			t.Fatalf("dynamic dsh registration attempt %d failed: %d %v", i+1, st, regResp)
-		}
-	}
-
-	// Now GET /v1/policy/capabilities includes dsh!
-	st, capsAfter := doJSON(t, http.MethodGet, base+"/v1/policy/capabilities", adminTok, nil)
-	if st != http.StatusOK || len(capsAfter["domains"].([]any)) != 3 {
-		t.Fatalf("expected 3 domains after dynamic dsh registration, got %d %v", st, capsAfter)
-	}
-
-	// 5. Create dsh rule + issue signed Ed25519 ticket using generic base evaluator (no Go DomainHandler).
-	st, ruleResp := doJSON(t, http.MethodPost, base+"/v1/policies", adminTok, map[string]any{
-		"source":       "owner",
-		"domain":       "dsh",
-		"subjectType":  "user",
-		"subjectId":    guestID,
-		"resourceType": "node",
-		"resourceId":   nodeID,
-		"action":       "route:sidebar/files/read",
-		"effect":       "allow",
-		"conditions":   map[string]any{"paths": []string{"/workspace/docs"}, "readonly": true},
-	})
-	if st != http.StatusOK {
-		t.Fatalf("create dynamic dsh rule failed: %d %v", st, ruleResp)
-	}
-
-	st, ticketResp := doJSON(t, http.MethodPost, base+"/v1/policy/ticket", guestTok, map[string]any{
-		"nodeId": nodeID,
-		"domain": "dsh",
-	})
-	if st != http.StatusOK {
-		t.Fatalf("issue ticket for dynamically registered dsh domain failed: %d %v", st, ticketResp)
-	}
-	claims, err := env.policyEngine.Signer().Verify(ticketResp["ticket"].(string))
-	if err != nil {
-		t.Fatalf("verify ticket: %v", err)
-	}
-	if claims.Domain != "dsh" || len(claims.Allow) != 1 || claims.Allow[0] != "route:sidebar/files/read" {
-		t.Fatalf("unexpected ticket claims on dynamic dsh domain: %+v", claims)
-	}
-	// Because the Go DSH extension is disabled, no Go DomainHandler ran EnrichTicket.
-	if len(claims.DomainClaims) != 0 {
-		t.Fatalf("expected no Go extension domain_claims when DSH extension disabled, got %+v", claims.DomainClaims)
-	}
-}
-
-func TestDSHExtensionEnabledTicketEnrichmentAndValidation(t *testing.T) {
-	env := newTestEnvWithOptions(t, testEnvOptions{enableDSH: true})
-	base := env.ts.URL
-
-	st, setupResp := doJSON(t, http.MethodPost, base+"/v1/auth/setup", "", map[string]any{
-		"username":    "dshadmin",
-		"password":    "Secret123!",
-		"displayName": "DSH Admin",
-	})
-	if st != http.StatusCreated {
-		t.Fatalf("setup failed: %d %v", st, setupResp)
-	}
-	adminTok := setupResp["token"].(string)
-	nodeID, _, _ := registerTestNode(t, base, adminTok, "dsh-node-1", "")
-
-	// ValidateRule rejects invalid dsh action via HTTP 400.
-	st, badRule := doJSON(t, http.MethodPost, base+"/v1/policies", adminTok, map[string]any{
-		"source":       "admin",
-		"domain":       "dsh",
-		"subjectType":  "any",
-		"subjectId":    "*",
-		"resourceType": "node",
-		"resourceId":   nodeID,
-		"action":       "not_a_route",
-		"effect":       "allow",
-	})
-	if st != http.StatusBadRequest {
-		t.Fatalf("expected 400 from dshDomainHandler.ValidateRule, got %d %v", st, badRule)
-	}
-
-	// Ticket issued with DSH extension enabled carries enriched domain_claims verified under Ed25519.
-	st, ticketResp := doJSON(t, http.MethodPost, base+"/v1/policy/ticket", adminTok, map[string]any{
-		"nodeId": nodeID,
-		"domain": "dsh",
-	})
-	if st != http.StatusOK {
-		t.Fatalf("issue dsh ticket failed: %d %v", st, ticketResp)
-	}
-	claims, err := env.policyEngine.Signer().Verify(ticketResp["ticket"].(string))
-	if err != nil {
-		t.Fatalf("verify ticket: %v", err)
-	}
-	if claims.DomainClaims["pep"] != "dsh-gatekeeper" || claims.DomainClaims["role"] != "owner" || claims.DomainClaims["scope"] != "full" {
-		t.Fatalf("expected enriched DSH domain_claims, got %+v", claims.DomainClaims)
 	}
 }

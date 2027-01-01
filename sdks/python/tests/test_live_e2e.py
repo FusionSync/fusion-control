@@ -23,13 +23,9 @@ from harness_control import (
     AuthenticationError,
     ConflictError,
     HarnessClient,
-    HostCapacity,
-    InstanceLimits,
-    InstanceSpec,
     NotFoundError,
     PermissionDeniedError,
     PolicyCapability,
-    RelayAuthConfig,
 )
 
 # ---------------------------------------------------------------------------
@@ -136,7 +132,7 @@ def _register_live_node(base_url: str, token: str, display_name: str) -> str:
             "signature": sig_b64,
             "boot_id": f"boot-{secrets.token_hex(4)}",
             "display_name": display_name,
-            "capabilities": ["terminal", "files"],
+            "capabilities": ["mesh-v1"],
             "endpoints": ["/ip4/127.0.0.1/udp/4001/quic-v1"],
         },
         headers=headers,
@@ -292,27 +288,26 @@ def test_live_sync_full_lifecycle_and_i18n(live_control_url: str) -> None:
         node_updated = client.nodes.update(
             node_id,
             display_name="Primary Dev Node v2",
-            capabilities=["terminal", "files", "git"],
+            capabilities=["mesh-v1", "files"],
         )
         assert node_updated.display_name == "Primary Dev Node v2"
-        assert "git" in node_updated.capabilities
+        assert "files" in node_updated.capabilities
 
         # 404 mapping
         with pytest.raises(NotFoundError):
             client.nodes.get("01950000-0000-7000-8000-000000000099")
 
-        # 4. Relays CRUD
+        # 4. Relays CRUD (DERP primary)
         relay = client.relays.create(
-            "us-west-turn",
-            "turn",
-            "turn:turn.example.com:3478",
-            region="us-west-2",
-            auth_config=RelayAuthConfig(shared_secret="live-secret"),
-            weight=120,
+            "dc-1-derp",
+            "derp",
+            "http://10.0.0.5/derp",
+            region="dc-1",
+            weight=200,
             enabled=True,
         )
-        assert relay.has_auth_config is True
-        assert any(r.id == relay.id for r in client.relays.list(kind="turn", enabled=True))
+        assert relay.kind == "derp"
+        assert any(r.id == relay.id for r in client.relays.list(kind="derp", enabled=True))
         relay_patched = client.relays.update(relay.id, weight=80, enabled=False)
         assert relay_patched.weight == 80 and relay_patched.enabled is False
         assert client.relays.delete(relay.id).ok is True
@@ -321,52 +316,18 @@ def test_live_sync_full_lifecycle_and_i18n(live_control_url: str) -> None:
         conn = client.connections.report(
             src_node_id=node_id,
             dst_node_id=node_id,
-            path_kind="p2p",
+            path_kind="derp",
+            relay_endpoint="http://10.0.0.5/derp",
             status="active",
-            capability="dsh",
+            capability="mesh-v1",
             rtt_ms=11,
         )
         assert conn.rtt_ms == 11
-        conn_page = client.connections.list(node_id=node_id, path_kind="p2p", limit=10)
+        conn_page = client.connections.list(node_id=node_id, path_kind="derp", limit=10)
         assert conn_page.total >= 1
         assert any(c.id == conn.id for c in conn_page.connections)
 
-        # 6. Instances & Hosts
-        host = client.instances.register_host(
-            "e2e-host-1",
-            "http://127.0.0.1:19999",
-            capacity=HostCapacity(slots_total=4, slots_used=0, slots_warm=1),
-        )
-        assert host.host_id == "e2e-host-1"
-        hb = client.instances.heartbeat_host(
-            "e2e-host-1",
-            capacity=HostCapacity(slots_total=4, slots_used=1, slots_warm=1),
-            memory_used_mib=512,
-            memory_cap_mib=4096,
-        )
-        assert hb.memory_used_mib == 512
-        assert any(h.host_id == "e2e-host-1" for h in client.instances.list_hosts())
-
-        inst = client.instances.create(
-            provider="sandbox_slot",
-            desired_state="running",
-            spec=InstanceSpec(
-                limits=InstanceLimits(cpu_milli=1000, memory_mib=1024, pids=128),
-                idle_suspend_seconds=600,
-            ),
-            start_now=False,
-        )
-        assert inst.phase == "suspended"
-        assert client.instances.get(inst.id).id == inst.id
-        assert any(i.id == inst.id for i in client.instances.list(phase="suspended"))
-        assert client.instances.suspend(inst.id).phase == "suspended"
-        assert client.instances.stop(inst.id).phase == "stopped"
-        assert client.instances.proxy_url(inst.id, "status").endswith(
-            f"/v1/instances/{inst.id}/proxy/status"
-        )
-        assert client.instances.delete(inst.id).ok is True
-
-        # 7. Policies (create, list, PATCH update, capabilities en-US vs zh-CN, register, ticket, delete)
+        # 6. Policies (create, list, PATCH update, capabilities en-US vs zh-CN, register, ticket, delete)
         en_caps = client.policies.list_capabilities(accept_language="en-US")
         zh_caps = client.policies.list_capabilities(accept_language="zh-CN")
         en_mesh = next(d for d in en_caps if d.domain == "mesh")
@@ -385,17 +346,17 @@ def test_live_sync_full_lifecycle_and_i18n(live_control_url: str) -> None:
         assert custom_dom.domain == "ci_pipeline"
 
         rule = client.policies.create(
-            domain="dsh",
+            domain="ci_pipeline",
             subject_type="user",
             subject_id=member.id,
             resource_type="node",
             resource_id=node_id,
-            action="route:sidebar/files/read",
+            action="build:trigger",
             effect="allow",
             conditions={"readonly": True, "paths": ["/workspace"]},
         )
         assert rule.effect == "allow"
-        assert any(r.id == rule.id for r in client.policies.list(domain="dsh", resource_id=node_id))
+        assert any(r.id == rule.id for r in client.policies.list(domain="ci_pipeline", resource_id=node_id))
 
         patched_rule = client.policies.update(
             rule.id,
@@ -407,14 +368,16 @@ def test_live_sync_full_lifecycle_and_i18n(live_control_url: str) -> None:
         assert patched_rule.conditions == {}
         assert patched_rule.extra.get("reason") == "maintenance window"
 
-        ticket = client.policies.issue_ticket(node_id, domain="dsh", ttl_seconds=180)
+        ticket = client.policies.issue_ticket(node_id, domain="ci_pipeline", ttl_seconds=180)
         assert ticket.ticket.count(".") == 2
         assert ticket.public_key
         assert ticket.claims.node_id == node_id
         assert ticket.claims.is_owner is True
-        assert ticket.claims.domain_claims.get("pep") == "dsh-gatekeeper"
 
         assert client.policies.delete(rule.id).ok is True
+
+        # 7. Console modules endpoint
+        assert client.list_console_modules() == []
 
         # Archive node at the end (soft-retire, never hard-deleted)
         archived = client.nodes.archive(node_id)
@@ -433,8 +396,7 @@ async def test_live_async_client_e2e(live_control_url: str) -> None:
         users = await client.users.list()
         assert len(users) >= 2
 
-        hosts = await client.instances.list_hosts()
-        assert len(hosts) >= 1
+        assert await client.list_console_modules() == []
 
         en_caps = await client.policies.list_capabilities(accept_language="en-US")
         zh_caps = await client.policies.list_capabilities(accept_language="zh-CN")

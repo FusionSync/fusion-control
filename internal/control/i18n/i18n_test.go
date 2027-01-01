@@ -3,7 +3,7 @@ package i18n_test
 import (
 	"testing"
 
-	"github.com/harness-sandbox/harness-sandbox/internal/control/i18n"
+	"github.com/FusionSync/harness-control/internal/control/i18n"
 )
 
 func TestNegotiateLocale(t *testing.T) {
@@ -61,10 +61,10 @@ func TestLocalizerMessagesAndCapabilities(t *testing.T) {
 		t.Fatalf("custom capability fallback = (%q, %q)", cLabel, cDesc)
 	}
 
-	// Core catalog must NOT pre-register extension-owned DSH messages
+	// Core catalog must NOT pre-register any higher-layer business domains
 	coreCat := i18n.NewCatalog()
-	if coreCat.NewLocalizer(i18n.LocaleEn).HasMessage("cap.domain.dsh.description") {
-		t.Fatal("core i18n catalog must not pre-register extension domain cap.domain.dsh.description")
+	if coreCat.NewLocalizer(i18n.LocaleEn).HasMessage("cap.domain.compute.description") {
+		t.Fatal("core i18n catalog must not pre-register higher-layer domain cap.domain.compute.description")
 	}
 
 	// Dynamic catalog registration merges extension strings cleanly per catalog

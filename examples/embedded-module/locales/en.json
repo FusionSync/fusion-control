@@ -1,0 +1,7 @@
+{
+  "cap.domain.notes.description": "Shared team notes (embedded module example)",
+  "cap.notes.read.label": "Read Notes",
+  "cap.notes.read.description": "Read shared notes on a node",
+  "cap.notes.write.label": "Write Notes",
+  "cap.notes.write.description": "Create or edit shared notes on a node"
+}

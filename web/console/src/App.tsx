@@ -5,8 +5,7 @@ import { ConsoleLayout } from './components/ConsoleLayout';
 import { AccountPage } from './pages/AccountPage';
 import { CapabilitiesPage } from './pages/CapabilitiesPage';
 import { ConnectionsPage } from './pages/ConnectionsPage';
-import { HostsPage } from './pages/HostsPage';
-import { InstancesPage } from './pages/InstancesPage';
+import { ExtensionModulePage } from './pages/ExtensionModulePage';
 import { LoginPage } from './pages/LoginPage';
 import { NodesPage } from './pages/NodesPage';
 import { PoliciesPage } from './pages/PoliciesPage';
@@ -50,15 +49,13 @@ export function App() {
     <Routes>
       <Route element={<ConsoleLayout />}>
         <Route path="/nodes" element={<NodesPage />} />
-        <Route path="/compute/instances" element={<InstancesPage />} />
         <Route path="/account" element={<AccountPage />} />
-        <Route path="/instances" element={<Navigate to="/compute/instances" replace />} />
+        <Route path="/modules/:moduleId/*" element={<ExtensionModulePage />} />
         {isAdmin && (
           <>
             <Route path="/mesh/connections" element={<ConnectionsPage />} />
             <Route path="/mesh/topology" element={<TopologyPage />} />
             <Route path="/mesh/relays" element={<RelaysPage />} />
-            <Route path="/compute/hosts" element={<HostsPage />} />
             <Route path="/access/policies" element={<PoliciesPage />} />
             <Route path="/access/capabilities" element={<CapabilitiesPage />} />
             <Route path="/users" element={<UsersPage />} />

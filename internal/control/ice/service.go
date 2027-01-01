@@ -16,9 +16,9 @@ import (
 	"gorm.io/datatypes"
 	"gorm.io/gorm"
 
-	"github.com/harness-sandbox/harness-sandbox/internal/control/store"
-	"github.com/harness-sandbox/harness-sandbox/internal/pkg/clock"
-	"github.com/harness-sandbox/harness-sandbox/pkg/sdk/meshv1"
+	"github.com/FusionSync/harness-control/internal/control/store"
+	"github.com/FusionSync/harness-control/internal/pkg/clock"
+	"github.com/FusionSync/harness-control/pkg/sdk/meshv1"
 )
 
 // ErrRelayNotFound is returned when a relay endpoint does not exist.
@@ -34,7 +34,7 @@ type RelayAuthConfig struct {
 // CreateInput creates a relay_endpoints record.
 type CreateInput struct {
 	Name       string
-	Kind       string // stun | turn | relay
+	Kind       string // derp | stun | turn
 	Endpoint   string
 	Region     string
 	AuthConfig *RelayAuthConfig
@@ -55,7 +55,7 @@ type UpdateInput struct {
 	Extra      map[string]any
 }
 
-// Service manages relay_endpoints CRUD and dynamically generates STUN/TURN/Relay
+// Service manages relay_endpoints CRUD and dynamically generates DERP/STUN/TURN
 // client configurations directly from the relay_endpoints table.
 type Service struct {
 	db         *gorm.DB
@@ -90,8 +90,69 @@ func NewService(db *gorm.DB, cipher *store.AuthConfigCipher, defaultTTL time.Dur
 	}, nil
 }
 
-// SeedFromEnv idempotently seeds startup TURN/STUN/Relay URLs into relay_endpoints.
-func (s *Service) SeedFromEnv(ctx context.Context, turnURLs []string, turnSecret string, relayMultiaddrs []string) error {
+func isValidRelayKind(kind string) bool {
+	switch kind {
+	case store.RelayKindDERP, store.RelayKindSTUN, store.RelayKindTURN:
+		return true
+	default:
+		return false
+	}
+}
+
+// SeedFromEnv idempotently seeds startup DERP, STUN, and TURN URLs into relay_endpoints.
+func (s *Service) SeedFromEnv(ctx context.Context, derpURLs, stunURLs, turnURLs []string, turnSecret string) error {
+	for i, raw := range derpURLs {
+		ep := strings.TrimSpace(raw)
+		if ep == "" {
+			continue
+		}
+		var existing store.RelayEndpoint
+		if err := s.db.WithContext(ctx).Where("endpoint = ?", ep).First(&existing).Error; err == nil {
+			continue
+		}
+		w := 200 - i
+		if w < 1 {
+			w = 1
+		}
+		en := true
+		_, err := s.Create(ctx, nil, CreateInput{
+			Name:     fmt.Sprintf("seed-derp-%d", i+1),
+			Kind:     store.RelayKindDERP,
+			Endpoint: ep,
+			Region:   "default",
+			Weight:   &w,
+			Enabled:  &en,
+		})
+		if err != nil {
+			return err
+		}
+	}
+	for i, raw := range stunURLs {
+		ep := strings.TrimSpace(raw)
+		if ep == "" {
+			continue
+		}
+		var existing store.RelayEndpoint
+		if err := s.db.WithContext(ctx).Where("endpoint = ?", ep).First(&existing).Error; err == nil {
+			continue
+		}
+		w := 100 - i
+		if w < 1 {
+			w = 1
+		}
+		en := true
+		_, err := s.Create(ctx, nil, CreateInput{
+			Name:     fmt.Sprintf("seed-stun-%d", i+1),
+			Kind:     store.RelayKindSTUN,
+			Endpoint: ep,
+			Region:   "default",
+			Weight:   &w,
+			Enabled:  &en,
+		})
+		if err != nil {
+			return err
+		}
+	}
 	for i, raw := range turnURLs {
 		ep := strings.TrimSpace(raw)
 		if ep == "" {
@@ -105,6 +166,8 @@ func (s *Service) SeedFromEnv(ctx context.Context, turnURLs []string, turnSecret
 			if turnSecret != "" {
 				authCfg = &RelayAuthConfig{SharedSecret: turnSecret}
 			}
+		} else if strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://") {
+			kind = store.RelayKindDERP
 		}
 		var existing store.RelayEndpoint
 		if err := s.db.WithContext(ctx).Where("endpoint = ?", ep).First(&existing).Error; err == nil {
@@ -128,32 +191,6 @@ func (s *Service) SeedFromEnv(ctx context.Context, turnURLs []string, turnSecret
 			return err
 		}
 	}
-	for i, raw := range relayMultiaddrs {
-		ep := strings.TrimSpace(raw)
-		if ep == "" {
-			continue
-		}
-		var existing store.RelayEndpoint
-		if err := s.db.WithContext(ctx).Where("endpoint = ?", ep).First(&existing).Error; err == nil {
-			continue
-		}
-		w := 100 - i
-		if w < 1 {
-			w = 1
-		}
-		en := true
-		_, err := s.Create(ctx, nil, CreateInput{
-			Name:     fmt.Sprintf("seed-relay-%d", i+1),
-			Kind:     store.RelayKindRelay,
-			Endpoint: ep,
-			Region:   "default",
-			Weight:   &w,
-			Enabled:  &en,
-		})
-		if err != nil {
-			return err
-		}
-	}
 	return nil
 }
 
@@ -166,8 +203,8 @@ func (s *Service) Create(ctx context.Context, actorID *uuid.UUID, in CreateInput
 	if in.Name == "" || in.Endpoint == "" {
 		return store.RelayEndpoint{}, errors.New("ice: name and endpoint are required")
 	}
-	if in.Kind != store.RelayKindSTUN && in.Kind != store.RelayKindTURN && in.Kind != store.RelayKindRelay {
-		return store.RelayEndpoint{}, fmt.Errorf("ice: invalid relay kind %q", in.Kind)
+	if !isValidRelayKind(in.Kind) {
+		return store.RelayEndpoint{}, fmt.Errorf("ice: invalid relay kind %q (allowed: derp, stun, turn)", in.Kind)
 	}
 	if in.Region == "" {
 		in.Region = "default"
@@ -259,8 +296,8 @@ func (s *Service) Update(ctx context.Context, actorID uuid.UUID, id uuid.UUID, i
 	}
 	if in.Kind != nil {
 		k := strings.ToLower(strings.TrimSpace(*in.Kind))
-		if k != store.RelayKindSTUN && k != store.RelayKindTURN && k != store.RelayKindRelay {
-			return store.RelayEndpoint{}, fmt.Errorf("ice: invalid kind %q", k)
+		if !isValidRelayKind(k) {
+			return store.RelayEndpoint{}, fmt.Errorf("ice: invalid kind %q (allowed: derp, stun, turn)", k)
 		}
 		updates["kind"] = k
 	}
@@ -316,7 +353,7 @@ func (s *Service) Delete(ctx context.Context, id uuid.UUID) error {
 }
 
 // BuildClientICE dynamically reads enabled entries from `relay_endpoints` and computes
-// STUN servers, coturn HMAC-SHA1 ephemeral TURN credentials, and circuit-relay-v2 multiaddrs.
+// STUN servers, coturn HMAC-SHA1 ephemeral TURN credentials, and DERP relay URLs/services.
 func (s *Service) BuildClientICE(ctx context.Context, nodeLabel string, ttl time.Duration) ([]meshv1.ICEServer, []string, []meshv1.RelayService, error) {
 	if ttl <= 0 {
 		ttl = s.defaultTTL
@@ -359,10 +396,13 @@ func (s *Service) BuildClientICE(ctx context.Context, nodeLabel string, ttl time
 				}
 			}
 			iceServers = append(iceServers, sv)
-		case store.RelayKindRelay:
+		case store.RelayKindDERP:
 			relayURLs = append(relayURLs, r.Endpoint)
 			relayServices = append(relayServices, meshv1.RelayService{
 				ID:         r.ID.String(),
+				Kind:       store.RelayKindDERP,
+				URL:        r.Endpoint,
+				Region:     r.Region,
 				Multiaddrs: []string{r.Endpoint},
 			})
 		}

@@ -16,12 +16,22 @@ import (
 //go:embed all:dist
 var embeddedDist embed.FS
 
-// Mount registers the embedded /console web application on the Gin engine:
+// ExtensionLookup resolves an optional embedded module HTTP handler for
+// requests under /console/ext/<module>/...
+type ExtensionLookup func(module string) (http.Handler, bool)
+
+// Mount registers the embedded /console web application on the Gin engine.
+func Mount(r *gin.Engine) {
+	MountWithExtensions(r, nil)
+}
+
+// MountWithExtensions registers the embedded /console web application on the Gin engine:
 //   - GET /                   -> 302 redirect to /console/
 //   - GET /console            -> 302 redirect to /console/
-//   - GET /console/*filepath  -> serves static assets with Cache-Control headers,
-//     falling back to index.html for client-side SPA routes.
-func Mount(r *gin.Engine) {
+//   - GET /console/*filepath  -> dispatches /console/ext/<module>/* to registered module
+//     extension handlers when present, otherwise serves static assets with Cache-Control
+//     headers, falling back to index.html for client-side SPA routes.
+func MountWithExtensions(r *gin.Engine, extLookup ExtensionLookup) {
 	sub, err := fs.Sub(embeddedDist, "dist")
 	if err != nil {
 		panic("console: embedded dist sub-fs: " + err.Error())
@@ -50,6 +60,22 @@ func Mount(r *gin.Engine) {
 		if clean == "" || clean == "." || clean == "index.html" {
 			serveIndex(c)
 			return
+		}
+
+		// Dispatch /console/ext/<module>/... to registered embedded module handler if present.
+		if extLookup != nil && strings.HasPrefix(clean, "ext/") {
+			rest := strings.TrimPrefix(clean, "ext/")
+			modName := rest
+			if slash := strings.IndexByte(rest, '/'); slash >= 0 {
+				modName = rest[:slash]
+			}
+			if modName != "" {
+				if h, ok := extLookup(modName); ok && h != nil {
+					prefix := "/console/ext/" + modName
+					http.StripPrefix(prefix, h).ServeHTTP(c.Writer, c.Request)
+					return
+				}
+			}
 		}
 
 		if info, statErr := fs.Stat(sub, clean); statErr == nil && !info.IsDir() {

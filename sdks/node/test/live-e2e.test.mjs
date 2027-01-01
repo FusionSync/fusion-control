@@ -83,7 +83,6 @@ async function startLiveControlServer(binaryPath) {
 async function registerLiveNode(baseUrl, token, displayName) {
   const { publicKey, privateKey } = generateKeyPairSync('ed25519');
   const spkiDer = publicKey.export({ type: 'spki', format: 'der' });
-  // Raw 32-byte Ed25519 public key sits at the end of the 44-byte SPKI DER envelope.
   const rawPub = spkiDer.subarray(spkiDer.length - 32);
   const deviceNetId = `dn_${createHash('sha256').update(rawPub).digest('hex').slice(0, 32)}`;
   const pubB64 = rawPub.toString('base64');
@@ -114,7 +113,7 @@ async function registerLiveNode(baseUrl, token, displayName) {
       signature,
       boot_id: `boot-${randomBytes(4).toString('hex')}`,
       display_name: displayName,
-      capabilities: ['terminal', 'files'],
+      capabilities: ['mesh-v1'],
       endpoints: ['/ip4/127.0.0.1/udp/4001/quic-v1'],
     }),
   });
@@ -128,7 +127,7 @@ const binaryPath = (process.env.HARNESS_CONTROL_BIN || '').trim();
 const hasLiveTarget = Boolean(externalUrl || (binaryPath && existsSync(binaryPath)));
 
 test(
-  'live E2E against real harness-control covers all 7 domains and en-US/zh-CN i18n',
+  'live E2E against real harness-control covers all L1 domains and en-US/zh-CN i18n',
   { skip: !hasLiveTarget ? 'HARNESS_CONTROL_BIN or HARNESS_CONTROL_URL not configured' : false },
   async () => {
     const server = externalUrl ? null : await startLiveControlServer(binaryPath);
@@ -226,66 +225,40 @@ test(
       assert.equal((await client.nodes.get(nodeId)).displayName, 'TypeScript Live Node');
       const updatedNode = await client.nodes.update(nodeId, {
         displayName: 'TypeScript Live Node v2',
-        capabilities: ['terminal', 'files', 'git'],
+        capabilities: ['mesh-v1', 'files'],
       });
       assert.equal(updatedNode.displayName, 'TypeScript Live Node v2');
 
-      // 4. Relays CRUD
-      const relay = await client.relays.create({
-        name: 'ts-turn',
-        kind: 'turn',
-        endpoint: 'turn:turn.example.com:3478',
-        region: 'us-west-2',
-        authConfig: { sharedSecret: 'live-secret' },
-        weight: 90,
+      // 4. Relays CRUD (DERP primary + TURN)
+      const derpRelay = await client.relays.create({
+        name: 'ts-derp',
+        kind: 'derp',
+        endpoint: 'http://10.0.0.5/derp',
+        region: 'dc-1',
+        weight: 200,
         enabled: true,
       });
-      assert.equal(relay.hasAuthConfig, true);
-      assert.equal((await client.relays.list({ kind: 'turn', enabled: true })).some((r) => r.id === relay.id), true);
-      assert.equal((await client.relays.update(relay.id, { enabled: false })).enabled, false);
-      assert.equal((await client.relays.delete(relay.id)).ok, true);
+      assert.equal(derpRelay.kind, 'derp');
+      assert.equal((await client.relays.list({ kind: 'derp', enabled: true })).some((r) => r.id === derpRelay.id), true);
+      assert.equal((await client.relays.update(derpRelay.id, { enabled: false })).enabled, false);
+      assert.equal((await client.relays.delete(derpRelay.id)).ok, true);
 
       // 5. Connections audit
       const conn = await client.connections.report({
         srcNodeId: nodeId,
         dstNodeId: nodeId,
-        pathKind: 'p2p',
+        pathKind: 'derp',
+        relayEndpoint: 'http://10.0.0.5/derp',
         status: 'active',
-        capability: 'dsh',
+        capability: 'mesh-v1',
         rttMs: 9,
       });
       assert.equal(conn.rttMs, 9);
-      const connPage = await client.connections.list({ nodeId, pathKind: 'p2p', limit: 10 });
+      const connPage = await client.connections.list({ nodeId, pathKind: 'derp', limit: 10 });
       assert.equal(connPage.total >= 1, true);
       assert.equal(connPage.connections.some((c) => c.id === conn.id), true);
 
-      // 6. Instances & Hosts
-      const host = await client.instances.registerHost({
-        hostId: 'ts-host-1',
-        baseUrl: 'http://127.0.0.1:19998',
-        capacity: { slotsTotal: 4, slotsUsed: 0, slotsWarm: 1, activeTurns: 0, draining: false },
-      });
-      assert.equal(host.hostId, 'ts-host-1');
-      assert.equal((await client.instances.listHosts()).some((h) => h.hostId === 'ts-host-1'), true);
-
-      const inst = await client.instances.create({
-        provider: 'sandbox_slot',
-        desiredState: 'running',
-        spec: { limits: { cpu_milli: 1000, memory_mib: 1024, pids: 128 }, idle_suspend_seconds: 600 },
-        startNow: false,
-      });
-      assert.equal(inst.phase, 'suspended');
-      assert.equal((await client.instances.get(inst.id)).id, inst.id);
-      assert.equal((await client.instances.list({ phase: 'suspended' })).some((i) => i.id === inst.id), true);
-      assert.equal((await client.instances.suspend(inst.id)).phase, 'suspended');
-      assert.equal((await client.instances.stop(inst.id)).phase, 'stopped');
-      assert.equal(
-        client.instances.proxyUrl(inst.id, 'healthz'),
-        `${baseUrl}/v1/instances/${inst.id}/proxy/healthz`,
-      );
-      assert.equal((await client.instances.delete(inst.id)).ok, true);
-
-      // 7. Policies (create, list, PATCH update, capabilities en-US vs zh-CN, registerCapability, issueTicket, delete)
+      // 6. Policies (create, list, PATCH update, capabilities en-US vs zh-CN, registerCapability, issueTicket, delete)
       const enCaps = await client.policies.listCapabilities({ acceptLanguage: 'en-US' });
       const zhCaps = await client.policies.listCapabilities({ acceptLanguage: 'zh-CN' });
       const enConnect = enCaps.find((d) => d.domain === 'mesh')?.capabilities.find((c) => c.action === 'connect');
@@ -302,17 +275,17 @@ test(
       assert.equal(customDom.domain, 'node_plugin');
 
       const rule = await client.policies.create({
-        domain: 'dsh',
+        domain: 'node_plugin',
         subjectType: 'user',
         subjectId: member.id,
         resourceType: 'node',
         resourceId: nodeId,
-        action: 'route:sidebar/files/read',
+        action: 'task:exec',
         effect: 'allow',
         conditions: { readonly: true, paths: ['/workspace'] },
       });
       assert.equal(rule.effect, 'allow');
-      assert.equal((await client.policies.list({ domain: 'dsh', resourceId: nodeId })).some((r) => r.id === rule.id), true);
+      assert.equal((await client.policies.list({ domain: 'node_plugin', resourceId: nodeId })).some((r) => r.id === rule.id), true);
 
       const patchedRule = await client.policies.update(rule.id, {
         effect: 'deny',
@@ -323,13 +296,16 @@ test(
       assert.deepEqual(patchedRule.conditions, {});
       assert.equal(patchedRule.extra?.reason, 'policy update check');
 
-      const ticket = await client.policies.issueTicket({ nodeId, domain: 'dsh', ttlSeconds: 180 });
+      const ticket = await client.policies.issueTicket({ nodeId, domain: 'node_plugin', ttlSeconds: 180 });
       assert.equal(ticket.ticket.split('.').length, 3);
       assert.equal(ticket.claims.node_id, nodeId);
       assert.equal(ticket.claims.is_owner, true);
-      assert.equal(ticket.claims.domain_claims?.pep, 'dsh-gatekeeper');
 
       assert.equal((await client.policies.delete(rule.id)).ok, true);
+
+      // 7. Console extension modules endpoint returns empty array on standalone binary
+      const mods = await client.listConsoleModules();
+      assert.deepEqual(mods, []);
 
       // Archive node (soft-retire)
       assert.equal((await client.nodes.archive(nodeId)).status, 'archived');

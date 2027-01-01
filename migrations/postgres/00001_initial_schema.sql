@@ -1,7 +1,7 @@
 -- +goose Up
 -- +goose StatementBegin
 
--- 1. users (BaseModel + standalone local auth & OIDC/external subject mapping)
+-- 1. users (BaseModel + standalone local auth & OIDC/external shadow mapping)
 CREATE TABLE users (
     id            uuid         PRIMARY KEY,
     created_at    timestamptz  NOT NULL DEFAULT now(),
@@ -24,7 +24,7 @@ CREATE UNIQUE INDEX idx_users_username_unique
     ON users (username)
     WHERE username IS NOT NULL AND username <> '';
 
--- 2. nodes (BaseModel; dead/retired nodes are NEVER hard-deleted, only marked archived)
+-- 2. nodes (BaseModel; retired nodes are NEVER hard-deleted, only marked archived)
 CREATE TABLE nodes (
     id            uuid         PRIMARY KEY,
     created_at    timestamptz  NOT NULL DEFAULT now(),
@@ -42,7 +42,7 @@ CREATE TABLE nodes (
 
 CREATE INDEX idx_nodes_owner_status ON nodes (owner_id, status);
 
--- 3. relay_endpoints (BaseModel; STUN/TURN/Circuit-Relay endpoints with encrypted auth_config)
+-- 3. relay_endpoints (BaseModel; DERP primary relay + STUN/TURN endpoints with encrypted auth_config)
 CREATE TABLE relay_endpoints (
     id          uuid         PRIMARY KEY,
     created_at  timestamptz  NOT NULL DEFAULT now(),
@@ -51,7 +51,7 @@ CREATE TABLE relay_endpoints (
     updated_by  uuid         NULL,
     extra       jsonb        NOT NULL DEFAULT '{}'::jsonb,
     name        varchar(128) NOT NULL,
-    kind        varchar(16)  NOT NULL CHECK (kind IN ('stun', 'turn', 'relay')),
+    kind        varchar(16)  NOT NULL CHECK (kind IN ('derp', 'stun', 'turn')),
     endpoint    varchar(255) NOT NULL UNIQUE,
     region      varchar(64)  NOT NULL DEFAULT 'default',
     auth_config bytea        NULL,
@@ -71,7 +71,7 @@ CREATE TABLE connection_records (
     dst_node_id    uuid         NOT NULL,
     dst_owner_id   uuid         NOT NULL,
     capability     varchar(64)  NOT NULL DEFAULT '',
-    path_kind      varchar(16)  NOT NULL CHECK (path_kind IN ('p2p', 'turn', 'relay')),
+    path_kind      varchar(16)  NOT NULL CHECK (path_kind IN ('lan', 'p2p', 'turn', 'derp', 'relay')),
     relay_endpoint varchar(255) NOT NULL DEFAULT '',
     rtt_ms         int          NULL,
     status         varchar(16)  NOT NULL CHECK (status IN ('active', 'closed', 'rejected')),
@@ -87,31 +87,7 @@ CREATE INDEX idx_conn_records_src_started    ON connection_records (src_node_id,
 CREATE INDEX idx_conn_records_dst_started    ON connection_records (dst_node_id, started_at DESC);
 CREATE INDEX idx_conn_records_status_started ON connection_records (status, started_at DESC);
 
--- 5. instances (BaseModel; ZERO foreign key to nodes for loose WakeHook coupling)
-CREATE TABLE instances (
-    id            uuid         PRIMARY KEY,
-    created_at    timestamptz  NOT NULL DEFAULT now(),
-    updated_at    timestamptz  NOT NULL DEFAULT now(),
-    created_by    uuid         NULL,
-    updated_by    uuid         NULL,
-    extra         jsonb        NOT NULL DEFAULT '{}'::jsonb,
-    owner_id      uuid         NOT NULL,
-    node_id       uuid         NULL,
-    provider      varchar(32)  NOT NULL DEFAULT 'sandbox_slot' CHECK (provider IN ('sandbox_slot', 'k8s_container', 'cloud_vm')),
-    provider_ref  varchar(128) NOT NULL DEFAULT '',
-    desired_state varchar(16)  NOT NULL DEFAULT 'running' CHECK (desired_state IN ('running', 'stopped')),
-    phase         varchar(16)  NOT NULL DEFAULT 'pending' CHECK (phase IN ('pending', 'running', 'suspended', 'stopped', 'error')),
-    lease_epoch   bigint       NOT NULL DEFAULT 1,
-    spec          jsonb        NOT NULL DEFAULT '{}'::jsonb
-);
-
-CREATE UNIQUE INDEX idx_instances_node_id_unique
-    ON instances (node_id)
-    WHERE node_id IS NOT NULL;
-
-CREATE INDEX idx_instances_owner_phase ON instances (owner_id, phase);
-
--- 6. policy_rules (BaseModel; source-prioritized extensible ACL, open domain & action strings)
+-- 5. policy_rules (BaseModel; source-prioritized extensible ACL, open domain & action strings)
 CREATE TABLE policy_rules (
     id            uuid         PRIMARY KEY,
     created_at    timestamptz  NOT NULL DEFAULT now(),
@@ -140,7 +116,6 @@ CREATE INDEX idx_policy_rules_lookup
 -- +goose Down
 -- +goose StatementBegin
 DROP TABLE IF EXISTS policy_rules;
-DROP TABLE IF EXISTS instances;
 DROP TABLE IF EXISTS connection_records_default;
 DROP TABLE IF EXISTS connection_records;
 DROP TABLE IF EXISTS relay_endpoints;

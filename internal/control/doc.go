@@ -1,21 +1,16 @@
-// Package control is the root of harness-control internals (Stage 3).
+// Package control contains the internal packages of harness-control, the Layer 1
+// connectivity control plane.
 //
 // Layering (lower layers MUST NOT import higher layers):
 //
-//	L5  api, compat                         northbound HTTP routers
-//	L4  wake                                Click-to-Wake (implements signal.Interceptor)
-//	L3  signal, scheduler, autoscale,       signaling hub, sandbox placement,
-//	    webhook                             watermark scaling, outbound events
-//	L2  mesh, ice, grant                    node registry, TURN/Relay creds, share grants
-//	L1  config, auth, lease                 leaves
-//	L0  internal/pkg/**, pkg/sdk/**
-//	--  persist/{memory,postgres,redis}     adapters implementing domain Repository ports
-//	                                        (may import domains; nothing imports adapters except cmd)
+//	L4  api, console           Gin HTTP routers, middleware, embedded /console SPA
+//	L3  mesh, policy, ice      node registry, signaling dispatch, policy engine, DERP/ICE
+//	L2  auth, signal           JWT/pairing auth, gorilla/websocket signaling hub
+//	L1  store, lease, config,  PostgreSQL/SQLite persistence, Redis/memory presence,
+//	    i18n                   configuration loading, localized message catalogs
+//	L0  internal/pkg/**,       clock, lifecycle, public wire/SDK contracts
+//	    pkg/sdk/**
 //
-// Red lines:
-//   - MUST NOT import internal/supervisor/** — talk to supervisors only via
-//     pkg/sdk/supervisorv1.Client.
-//   - Stateless: all durable state behind Repository ports; any replica can serve any request.
-//   - No upstream business-platform concepts: identities enter only via auth.Provider,
-//     intents via /v1/intents, outbound events via webhook.
+// External applications embed harness-control via pkg/server and MUST NOT import
+// internal/control/** directly.
 package control

@@ -16,6 +16,14 @@ const EnvConfigFile = "HARNESS_CONTROL_CONFIG"
 // ErrInvalidConfig is returned when configuration validation fails.
 var ErrInvalidConfig = errors.New("config: invalid configuration")
 
+const (
+	// DERPVerifyModeExtraOrPubkey matches nodes.extra.derp_node_key first, then falls back
+	// to direct 32-byte nodes.public_key comparison.
+	DERPVerifyModeExtraOrPubkey = "extra_or_pubkey"
+	// DERPVerifyModeExtraOnly matches only explicit nodes.extra.derp_node_key values.
+	DERPVerifyModeExtraOnly = "extra_only"
+)
+
 // Defaults returns a Config populated with safe, production-neutral defaults.
 func Defaults() Config {
 	return Config{
@@ -31,13 +39,11 @@ func Defaults() Config {
 		Relays: RelaySeedConfig{
 			CredentialTTL: 12 * time.Hour,
 		},
-		Supervisor: SupervisorConfig{
-			LeaseTTL: 30 * time.Second,
+		DERP: DERPConfig{
+			VerifyEnabled:   false,
+			VerifyMatchMode: DERPVerifyModeExtraOrPubkey,
 		},
-		CompatPrefixes:     []string{"/client"},
-		WakeHoldTTL:        30 * time.Second,
-		WakeRetryAfter:     1500 * time.Millisecond,
-		EnableDSHExtension: true,
+		CompatPrefixes: []string{"/client"},
 	}
 }
 
@@ -129,59 +135,48 @@ func LoadFrom(lookup func(string) (string, bool)) (Config, error) {
 		cfg.Auth.APIKeysFile = strings.TrimSpace(v)
 	}
 
-	// Relay seeds & ICE.
+	// Relay seeds (DERP primary + STUN/TURN).
+	if v, ok := lookup("HARNESS_CONTROL_DERP_URLS"); ok && strings.TrimSpace(v) != "" {
+		cfg.Relays.DERPURLs = splitCSV(v)
+	}
+	if v, ok := lookup("HARNESS_CONTROL_STUN_URLS"); ok && strings.TrimSpace(v) != "" {
+		cfg.Relays.STUNURLs = splitCSV(v)
+	}
 	if v, ok := lookup("HARNESS_CONTROL_TURN_URLS"); ok && strings.TrimSpace(v) != "" {
 		cfg.Relays.TURNURLs = splitCSV(v)
 	}
 	if v, ok := lookup("HARNESS_CONTROL_TURN_SECRET_FILE"); ok && strings.TrimSpace(v) != "" {
 		cfg.Relays.TURNSecretFile = strings.TrimSpace(v)
 	}
-	if v, ok := lookup("HARNESS_CONTROL_RELAY_MULTIADDRS"); ok && strings.TrimSpace(v) != "" {
-		cfg.Relays.RelayMultiaddrs = splitCSV(v)
-	}
 
-	// Supervisor & leases.
-	if v, ok := lookup("HARNESS_CONTROL_SUPERVISOR_TOKEN_FILE"); ok && strings.TrimSpace(v) != "" {
-		cfg.Supervisor.BearerTokenFile = strings.TrimSpace(v)
-	}
-	if v, ok := lookup("HARNESS_CONTROL_LEASE_TTL"); ok && strings.TrimSpace(v) != "" {
-		d, err := time.ParseDuration(strings.TrimSpace(v))
+	// Optional DERP client verification callback (/internal/derp/verify).
+	if v, ok := lookup("HARNESS_CONTROL_DERP_VERIFY_ENABLED"); ok && strings.TrimSpace(v) != "" {
+		b, err := strconv.ParseBool(strings.TrimSpace(v))
 		if err != nil {
-			return Config{}, fmt.Errorf("%w: HARNESS_CONTROL_LEASE_TTL: %v", ErrInvalidConfig, err)
+			return Config{}, fmt.Errorf("%w: HARNESS_CONTROL_DERP_VERIFY_ENABLED: %v", ErrInvalidConfig, err)
 		}
-		cfg.Supervisor.LeaseTTL = d
+		cfg.DERP.VerifyEnabled = b
+	}
+	if v, ok := lookup("HARNESS_CONTROL_DERP_VERIFY_TOKEN_FILE"); ok && strings.TrimSpace(v) != "" {
+		cfg.DERP.VerifyTokenFile = strings.TrimSpace(v)
+	}
+	if v, ok := lookup("HARNESS_CONTROL_DERP_VERIFY_TOKEN"); ok && strings.TrimSpace(v) != "" {
+		cfg.DERP.VerifyToken = strings.TrimSpace(v)
+	}
+	if v, ok := lookup("HARNESS_CONTROL_DERP_VERIFY_MODE"); ok && strings.TrimSpace(v) != "" {
+		cfg.DERP.VerifyMatchMode = strings.ToLower(strings.TrimSpace(v))
+	}
+	if cfg.DERP.VerifyMatchMode == "" {
+		cfg.DERP.VerifyMatchMode = DERPVerifyModeExtraOrPubkey
 	}
 
-	// Compat & Wake.
+	// Compat wire prefixes.
 	if v, ok := lookup("HARNESS_CONTROL_COMPAT_PREFIXES"); ok {
 		if strings.TrimSpace(v) == "" {
 			cfg.CompatPrefixes = nil
 		} else {
 			cfg.CompatPrefixes = splitCSV(v)
 		}
-	}
-	if v, ok := lookup("HARNESS_CONTROL_WAKE_HOLD_TTL"); ok && strings.TrimSpace(v) != "" {
-		d, err := time.ParseDuration(strings.TrimSpace(v))
-		if err != nil {
-			return Config{}, fmt.Errorf("%w: HARNESS_CONTROL_WAKE_HOLD_TTL: %v", ErrInvalidConfig, err)
-		}
-		cfg.WakeHoldTTL = d
-	}
-	if v, ok := lookup("HARNESS_CONTROL_WAKE_RETRY_AFTER"); ok && strings.TrimSpace(v) != "" {
-		d, err := time.ParseDuration(strings.TrimSpace(v))
-		if err != nil {
-			return Config{}, fmt.Errorf("%w: HARNESS_CONTROL_WAKE_RETRY_AFTER: %v", ErrInvalidConfig, err)
-		}
-		cfg.WakeRetryAfter = d
-	}
-
-	// Pluggable extensions.
-	if v, ok := lookup("HARNESS_ENABLE_DSH_EXTENSION"); ok && strings.TrimSpace(v) != "" {
-		b, err := strconv.ParseBool(strings.TrimSpace(v))
-		if err != nil {
-			return Config{}, fmt.Errorf("%w: HARNESS_ENABLE_DSH_EXTENSION: %v", ErrInvalidConfig, err)
-		}
-		cfg.EnableDSHExtension = b
 	}
 
 	if err := Validate(cfg); err != nil {
@@ -209,14 +204,10 @@ func Validate(cfg Config) error {
 	if cfg.Relays.CredentialTTL <= 0 {
 		return fmt.Errorf("%w: relays.credentialTTL must be positive", ErrInvalidConfig)
 	}
-	if cfg.Supervisor.LeaseTTL <= 0 {
-		return fmt.Errorf("%w: supervisor.leaseTTL must be positive", ErrInvalidConfig)
-	}
-	if cfg.WakeHoldTTL <= 0 {
-		return fmt.Errorf("%w: wakeHoldTTL must be positive", ErrInvalidConfig)
-	}
-	if cfg.WakeRetryAfter <= 0 {
-		return fmt.Errorf("%w: wakeRetryAfter must be positive", ErrInvalidConfig)
+	switch cfg.DERP.VerifyMatchMode {
+	case "", DERPVerifyModeExtraOrPubkey, DERPVerifyModeExtraOnly:
+	default:
+		return fmt.Errorf("%w: unsupported derp.verifyMatchMode %q", ErrInvalidConfig, cfg.DERP.VerifyMatchMode)
 	}
 	for _, prefix := range cfg.CompatPrefixes {
 		if !strings.HasPrefix(prefix, "/") {
