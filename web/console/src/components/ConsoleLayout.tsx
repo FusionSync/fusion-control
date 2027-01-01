@@ -17,7 +17,9 @@ import {
   BookOpen,
   Check,
   ChevronsUpDown,
+  Cpu,
   GitBranch,
+  HardDrive,
   LogOut,
   Network,
   Puzzle,
@@ -151,46 +153,78 @@ export function ConsoleLayout() {
     },
   });
 
+  const resolveExtTarget = (mod: ConsoleModuleNav): string => {
+    if (mod.path && !mod.path.startsWith('/console/ext/')) {
+      return mod.path;
+    }
+    return `/modules/${encodeURIComponent(mod.id)}`;
+  };
+
+  const resolveExtLabel = (mod: ConsoleModuleNav): string => {
+    if (mod.id === 'compute-instances') {
+      return isAdmin ? t('nav.instances') : t('nav.myInstances');
+    }
+    if (mod.id === 'compute-hosts') {
+      return t('nav.hosts');
+    }
+    return mod.label;
+  };
+
+  const resolveExtGroupLabel = (groupName: string): string => {
+    if (groupName === 'Compute') return t('nav.compute');
+    return groupName;
+  };
+
+  const resolveExtIcon = (icon?: string) => {
+    if (icon === 'cpu') return Cpu;
+    if (icon === 'server') return HardDrive;
+    return Puzzle;
+  };
+
   const renderExtGroups = () =>
-    groupedExtModules.map(([groupName, entries]) => (
-      <NavLink
-        key={`ext-group:${groupName}`}
-        label={groupName}
-        leftSection={<Puzzle size={14} strokeWidth={1.8} color="#64748b" />}
-        defaultOpened
-        childrenOffset={16}
-        styles={{
-          root: {
-            borderRadius: 6,
-            padding: '6px 10px',
-            fontWeight: 600,
-            fontSize: 12,
-            color: '#334155',
-          },
-          children: {
-            paddingTop: 2,
-            paddingBottom: 4,
-          },
-        }}
-      >
-        <Stack gap={2}>
-          {entries.map((mod) => {
-            const target = `/modules/${encodeURIComponent(mod.id)}`;
-            const active = isPathActive(target);
-            return (
-              <NavLink
-                key={mod.id}
-                label={mod.label}
-                leftSection={<Puzzle size={14} strokeWidth={1.8} />}
-                active={active}
-                onClick={() => navigate(target)}
-                styles={leafStyles(active)}
-              />
-            );
-          })}
-        </Stack>
-      </NavLink>
-    ));
+    groupedExtModules.map(([groupName, entries]) => {
+      const GroupIcon = groupName === 'Compute' ? Cpu : Puzzle;
+      return (
+        <NavLink
+          key={`ext-group:${groupName}`}
+          label={resolveExtGroupLabel(groupName)}
+          leftSection={<GroupIcon size={14} strokeWidth={1.8} color="#64748b" />}
+          defaultOpened
+          childrenOffset={16}
+          styles={{
+            root: {
+              borderRadius: 6,
+              padding: '6px 10px',
+              fontWeight: 600,
+              fontSize: 12,
+              color: '#334155',
+            },
+            children: {
+              paddingTop: 2,
+              paddingBottom: 4,
+            },
+          }}
+        >
+          <Stack gap={2}>
+            {entries.map((mod) => {
+              const target = resolveExtTarget(mod);
+              const active = isPathActive(target);
+              const LeafIcon = resolveExtIcon(mod.icon);
+              return (
+                <NavLink
+                  key={mod.id}
+                  label={resolveExtLabel(mod)}
+                  leftSection={<LeafIcon size={14} strokeWidth={1.8} />}
+                  active={active}
+                  onClick={() => navigate(target)}
+                  styles={leafStyles(active)}
+                />
+              );
+            })}
+          </Stack>
+        </NavLink>
+      );
+    });
 
   return (
     <AppShell

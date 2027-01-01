@@ -22,7 +22,23 @@ type Config struct {
 	Auth           AuthConfig
 	Relays         RelaySeedConfig
 	DERP           DERPConfig
+	Modules        ModulesConfig
 	CompatPrefixes []string
+}
+
+// ModulesConfig configures optional built-in control-plane modules (all disabled by default).
+type ModulesConfig struct {
+	Compute ComputeModuleConfig
+}
+
+// ComputeModuleConfig configures the optional compute module (HARNESS_MODULE_COMPUTE=true).
+type ComputeModuleConfig struct {
+	Enabled             bool
+	SupervisorTokenFile string
+	SupervisorToken     string
+	LeaseTTL            time.Duration
+	WakeHoldTTL         time.Duration
+	WakeRetryAfter      time.Duration
 }
 
 // DBConfig configures PostgreSQL 16 (production) or pure-Go SQLite (dev/tests).
@@ -125,6 +141,16 @@ func fromInternalConfig(c config.Config) Config {
 			VerifyToken:     c.DERP.VerifyToken,
 			VerifyMatchMode: c.DERP.VerifyMatchMode,
 		},
+		Modules: ModulesConfig{
+			Compute: ComputeModuleConfig{
+				Enabled:             c.Modules.Compute.Enabled,
+				SupervisorTokenFile: c.Modules.Compute.SupervisorTokenFile,
+				SupervisorToken:     c.Modules.Compute.SupervisorToken,
+				LeaseTTL:            c.Modules.Compute.LeaseTTL,
+				WakeHoldTTL:         c.Modules.Compute.WakeHoldTTL,
+				WakeRetryAfter:      c.Modules.Compute.WakeRetryAfter,
+			},
+		},
 		CompatPrefixes: append([]string(nil), c.CompatPrefixes...),
 	}
 }
@@ -149,6 +175,15 @@ func toInternalConfig(c Config) config.Config {
 	}
 	if c.DERP.VerifyMatchMode == "" {
 		c.DERP.VerifyMatchMode = def.DERP.VerifyMatchMode
+	}
+	if c.Modules.Compute.LeaseTTL <= 0 {
+		c.Modules.Compute.LeaseTTL = def.Modules.Compute.LeaseTTL
+	}
+	if c.Modules.Compute.WakeHoldTTL <= 0 {
+		c.Modules.Compute.WakeHoldTTL = def.Modules.Compute.WakeHoldTTL
+	}
+	if c.Modules.Compute.WakeRetryAfter <= 0 {
+		c.Modules.Compute.WakeRetryAfter = def.Modules.Compute.WakeRetryAfter
 	}
 	return config.Config{
 		ListenAddr:    c.ListenAddr,
@@ -183,6 +218,16 @@ func toInternalConfig(c Config) config.Config {
 			VerifyTokenFile: c.DERP.VerifyTokenFile,
 			VerifyToken:     c.DERP.VerifyToken,
 			VerifyMatchMode: c.DERP.VerifyMatchMode,
+		},
+		Modules: config.ModulesConfig{
+			Compute: config.ComputeModuleConfig{
+				Enabled:             c.Modules.Compute.Enabled,
+				SupervisorTokenFile: c.Modules.Compute.SupervisorTokenFile,
+				SupervisorToken:     c.Modules.Compute.SupervisorToken,
+				LeaseTTL:            c.Modules.Compute.LeaseTTL,
+				WakeHoldTTL:         c.Modules.Compute.WakeHoldTTL,
+				WakeRetryAfter:      c.Modules.Compute.WakeRetryAfter,
+			},
 		},
 		CompatPrefixes: append([]string(nil), c.CompatPrefixes...),
 	}

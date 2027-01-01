@@ -11,7 +11,24 @@ type Config struct {
 	Auth           AuthConfig
 	Relays         RelaySeedConfig
 	DERP           DERPConfig
+	Modules        ModulesConfig
 	CompatPrefixes []string // e.g. ["/client"]; empty disables compat
+}
+
+// ModulesConfig configures optional built-in control-plane modules (all disabled by default).
+type ModulesConfig struct {
+	Compute ComputeModuleConfig
+}
+
+// ComputeModuleConfig configures the optional built-in `compute` module
+// enabled by HARNESS_MODULE_COMPUTE=true.
+type ComputeModuleConfig struct {
+	Enabled             bool          // HARNESS_MODULE_COMPUTE (default false)
+	SupervisorTokenFile string        // HARNESS_COMPUTE_SUPERVISOR_TOKEN_FILE
+	SupervisorToken     string        // HARNESS_COMPUTE_SUPERVISOR_TOKEN
+	LeaseTTL            time.Duration // HARNESS_COMPUTE_LEASE_TTL (default 30s)
+	WakeHoldTTL         time.Duration // HARNESS_COMPUTE_WAKE_HOLD_TTL (default 30s)
+	WakeRetryAfter      time.Duration // HARNESS_COMPUTE_WAKE_RETRY_AFTER (default 1500ms)
 }
 
 // DBConfig configures PostgreSQL 16 (production) or pure-Go SQLite (dev/tests).

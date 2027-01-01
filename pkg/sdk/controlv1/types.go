@@ -48,6 +48,17 @@ const (
 
 	// 7. Console Extension Navigation
 	RouteConsoleModules = "/v1/console/modules"
+
+	// 8. Optional Compute Module (enabled via HARNESS_MODULE_COMPUTE=true)
+	RouteInstances       = "/v1/instances"
+	RouteInstance        = "/v1/instances/{id}"
+	RouteInstanceStart   = "/v1/instances/{id}/start"
+	RouteInstanceSuspend = "/v1/instances/{id}/suspend"
+	RouteInstanceStop    = "/v1/instances/{id}/stop"
+	RouteInstanceProxy   = "/v1/instances/{id}/proxy/{path}"
+	RouteHosts           = "/v1/hosts"
+	RouteHostsRegister   = "/v1/hosts/register"
+	RouteHostsHeartbeat  = "/v1/hosts/heartbeat"
 )
 
 // Error is the JSON error body of every non-2xx response.
@@ -167,6 +178,83 @@ type ConsoleModuleNav struct {
 	Icon      string `json:"icon,omitempty"`
 	AdminOnly bool   `json:"adminOnly,omitempty"`
 	Order     int    `json:"order,omitempty"`
+}
+
+// -----------------------------------------------------------------------------
+// Optional Compute Module DTOs (requires HARNESS_MODULE_COMPUTE=true)
+// -----------------------------------------------------------------------------
+
+// InstanceLimits holds pure technical resource limits for a compute instance.
+type InstanceLimits struct {
+	CPUMilli  int `json:"cpu_milli"`
+	MemoryMiB int `json:"memory_mib"`
+	PIDs      int `json:"pids"`
+}
+
+// InstanceMount declares one domain-agnostic mount binding for a compute instance.
+type InstanceMount struct {
+	Name     string `json:"name"`
+	Source   string `json:"source"`
+	Target   string `json:"target"`
+	ReadOnly bool   `json:"read_only"`
+}
+
+// InstanceSpec is the strongly-typed specification of a compute instance.
+type InstanceSpec struct {
+	Limits             InstanceLimits  `json:"limits"`
+	Mounts             []InstanceMount `json:"mounts"`
+	IdleSuspendSeconds int             `json:"idle_suspend_seconds"`
+}
+
+// CreateInstanceRequest creates a compute instance (optional compute module).
+type CreateInstanceRequest struct {
+	OwnerID      string         `json:"ownerId,omitempty"`
+	NodeID       string         `json:"nodeId,omitempty"`
+	Provider     string         `json:"provider,omitempty"`
+	DesiredState string         `json:"desiredState,omitempty"`
+	Spec         InstanceSpec   `json:"spec,omitempty"`
+	Extra        map[string]any `json:"extra,omitempty"`
+	StartNow     bool           `json:"startNow,omitempty"`
+}
+
+// InstanceView represents a compute instance returned by /v1/instances (optional compute module).
+type InstanceView struct {
+	ID           string         `json:"id"`
+	OwnerID      string         `json:"ownerId"`
+	NodeID       *string        `json:"nodeId,omitempty"`
+	Provider     string         `json:"provider"`
+	ProviderRef  string         `json:"providerRef"`
+	DesiredState string         `json:"desiredState"`
+	Phase        string         `json:"phase"`
+	LeaseEpoch   int64          `json:"leaseEpoch"`
+	Spec         InstanceSpec   `json:"spec"`
+	TunnelBase   string         `json:"tunnelBase"`
+	Extra        map[string]any `json:"extra,omitempty"`
+	CreatedAt    time.Time      `json:"createdAt"`
+	UpdatedAt    time.Time      `json:"updatedAt"`
+}
+
+// HostCapacity mirrors southbound executor slot capacity reported on /v1/hosts.
+type HostCapacity struct {
+	SlotsTotal           int    `json:"slotsTotal"`
+	SlotsUsed            int    `json:"slotsUsed"`
+	SlotsWarm            int    `json:"slotsWarm"`
+	ActiveTurns          int    `json:"activeTurns"`
+	Draining             bool   `json:"draining"`
+	IsolationLevel       string `json:"isolationLevel"`
+	MemoryAvailableBytes int64  `json:"memoryAvailableBytes"`
+}
+
+// HostView represents a connected executor host returned by /v1/hosts (optional compute module).
+type HostView struct {
+	HostID        string       `json:"hostId"`
+	BaseURL       string       `json:"baseUrl"`
+	Provider      string       `json:"provider"`
+	Draining      bool         `json:"draining"`
+	Capacity      HostCapacity `json:"capacity"`
+	MemoryUsedMiB int64        `json:"memoryUsedMib,omitempty"`
+	MemoryCapMiB  int64        `json:"memoryCapMib,omitempty"`
+	LastHeartbeat time.Time    `json:"lastHeartbeat"`
 }
 
 // WebhookEventType / headers kept as neutral SDK constants for optional receivers.

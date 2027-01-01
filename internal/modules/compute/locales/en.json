@@ -1,0 +1,28 @@
+{
+  "err.instance_not_found": "Compute instance not found.",
+  "err.instance_conflict": "Instance lease epoch conflict; retry with current state.",
+  "err.no_capacity": "No host capacity is currently available.",
+  "err.unsupported_provider": "Compute provider is not registered or not enabled.",
+  "err.not_implemented": "This compute provider is reserved and not implemented yet.",
+  "err.policy_owner_instance_required": "You do not own the target instance.",
+
+  "cap.domain.compute.description": "Isolated instance lifecycle, Click-to-Wake, and data-plane proxy",
+  "cap.compute.*.label": "All Compute Actions",
+  "cap.compute.*.description": "All compute instance actions",
+  "cap.compute.create.label": "Create Instance",
+  "cap.compute.create.description": "Provision a new isolated compute instance",
+  "cap.compute.start.label": "Start Instance",
+  "cap.compute.start.description": "Start a stopped or suspended compute instance",
+  "cap.compute.stop.label": "Stop Instance",
+  "cap.compute.stop.description": "Stop a running compute instance",
+  "cap.compute.suspend.label": "Suspend Instance",
+  "cap.compute.suspend.description": "Suspend a running compute instance while preserving Click-to-Wake",
+  "cap.compute.wake.label": "Wake Instance",
+  "cap.compute.wake.description": "Trigger Click-to-Wake on a suspended instance",
+  "cap.compute.lifecycle.label": "Manage Lifecycle",
+  "cap.compute.lifecycle.description": "Start, suspend, stop, or delete an instance",
+  "cap.compute.proxy.label": "Data-Plane Proxy",
+  "cap.compute.proxy.description": "Access instance HTTP/WS data-plane proxy",
+  "cap.compute.delete.label": "Delete Instance",
+  "cap.compute.delete.description": "Destroy a compute instance and archive its linked node"
+}

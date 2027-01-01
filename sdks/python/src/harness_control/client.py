@@ -11,6 +11,7 @@ from harness_control.errors import raise_for_response
 from harness_control.models import ConsoleModuleNav, HealthStatus
 from harness_control.resources.auth import AsyncAuthResource, AuthResource
 from harness_control.resources.connections import AsyncConnectionsResource, ConnectionsResource
+from harness_control.resources.instances import AsyncInstancesResource, InstancesResource
 from harness_control.resources.nodes import AsyncNodesResource, NodesResource
 from harness_control.resources.policies import AsyncPoliciesResource, PoliciesResource
 from harness_control.resources.relays import AsyncRelaysResource, RelaysResource
@@ -122,6 +123,7 @@ class HarnessClient(_BaseClient):
         self.relays = RelaysResource(self)
         self.connections = ConnectionsResource(self)
         self.policies = PoliciesResource(self)
+        self.instances = InstancesResource(self)
 
     def __enter__(self) -> HarnessClient:
         return self
@@ -219,6 +221,7 @@ class AsyncHarnessClient(_BaseClient):
         self.relays = AsyncRelaysResource(self)
         self.connections = AsyncConnectionsResource(self)
         self.policies = AsyncPoliciesResource(self)
+        self.instances = AsyncInstancesResource(self)
 
     async def __aenter__(self) -> AsyncHarnessClient:
         return self

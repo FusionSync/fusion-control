@@ -1,0 +1,730 @@
+openapi: 3.1.0
+info:
+  title: harness-control Southbound Executor API
+  version: 1.0.0
+  summary: Versioned southbound slot executor contract owned by harness-control
+  description: >
+    Authoritative OpenAPI 3.1 specification for the southbound executor protocol
+    owned by `harness-control` (`pkg/southbound/v1`) and implemented by out-of-process
+    compute executors such as `harness-supervisor`.
+    All `/v1/*` endpoints require either verified mTLS client certificates or
+    constant-time Bearer token authentication.
+  license:
+    name: Apache-2.0
+    identifier: Apache-2.0
+
+servers:
+  - url: http://127.0.0.1:8443
+    description: Local executor instance
+  - url: https://{pod}.{service}.{namespace}.svc.cluster.local:8443
+    description: In-cluster executor Pod (mTLS recommended)
+    variables:
+      pod:
+        default: harness-supervisor-0
+      service:
+        default: harness-supervisor
+      namespace:
+        default: default
+
+tags:
+  - name: Health
+    description: Unauthenticated liveness and readiness probes
+  - name: Slots
+    description: Idempotent multi-slot compute lifecycle management
+  - name: Control
+    description: Whitelisted in-slot control channel forwarding
+  - name: Proxy
+    description: Data-plane HTTP streaming and WebSocket reverse proxy to slot UDS
+  - name: Observability
+    description: Capacity snapshots and Prometheus metrics
+
+paths:
+  /healthz:
+    get:
+      tags: [Health]
+      operationId: getHealthz
+      summary: Liveness probe
+      security: []
+      responses:
+        "200":
+          description: Executor process is alive
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status:
+                    type: string
+                    const: ok
+
+  /readyz:
+    get:
+      tags: [Health]
+      operationId: getReadyz
+      summary: Readiness probe
+      security: []
+      responses:
+        "200":
+          description: Executor is ready to accept placements
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, isolationLevel]
+                properties:
+                  status:
+                    type: string
+                    const: ready
+                  isolationLevel:
+                    $ref: "#/components/schemas/IsolationLevel"
+        "503":
+          description: Executor is draining or capability probe requirements are unmet
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, reasons]
+                properties:
+                  status:
+                    type: string
+                    const: not_ready
+                  reasons:
+                    type: array
+                    items:
+                      type: string
+
+  /v1/slots:
+    post:
+      tags: [Slots]
+      operationId: ensureSlot
+      summary: Ensure a compute slot is running for an instance
+      security:
+        - bearerAuth: []
+        - mutualTLS: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/EnsureRequest"
+      responses:
+        "200":
+          description: Slot is ready (created or idempotently matched)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EnsureResponse"
+        "400":
+          description: Invalid request JSON, instanceId, or mount path traversal
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          description: Requested mode is rejected by detected isolation level
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: Stale lease epoch (fencing rejection) or generation conflict
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          description: No free slot capacity or executor is draining
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /v1/slots/{id}:
+    parameters:
+      - $ref: "#/components/parameters/InstanceId"
+    get:
+      tags: [Slots]
+      operationId: getSlot
+      summary: Get slot status, resource usage, and runtime snapshot
+      security:
+        - bearerAuth: []
+        - mutualTLS: []
+      responses:
+        "200":
+          description: Current slot status
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SlotStatus"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    delete:
+      tags: [Slots]
+      operationId: deleteSlot
+      summary: Stop or force-revoke a slot
+      security:
+        - bearerAuth: []
+        - mutualTLS: []
+      parameters:
+        - name: force
+          in: query
+          required: false
+          schema:
+            type: boolean
+            default: false
+      responses:
+        "200":
+          description: Slot revoked or stopped
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status:
+                    type: string
+                    enum: [revoked, stopped]
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /v1/slots/{id}/drain:
+    parameters:
+      - $ref: "#/components/parameters/InstanceId"
+    post:
+      tags: [Slots]
+      operationId: drainSlot
+      summary: Gracefully drain a slot
+      security:
+        - bearerAuth: []
+        - mutualTLS: []
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DrainRequest"
+      responses:
+        "200":
+          description: Slot drained successfully
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status:
+                    type: string
+                    const: drained
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /v1/slots/{id}/control/{action}:
+    parameters:
+      - $ref: "#/components/parameters/InstanceId"
+      - name: action
+        in: path
+        required: true
+        schema:
+          $ref: "#/components/schemas/ControlAction"
+    post:
+      tags: [Control]
+      operationId: forwardSlotControl
+      summary: Forward a whitelisted control payload to the in-slot runtime
+      security:
+        - bearerAuth: []
+        - mutualTLS: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        "200":
+          description: Raw JSON response from in-slot runtime
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          description: Control action is not whitelisted
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /v1/slots/{id}/proxy:
+    parameters:
+      - $ref: "#/components/parameters/InstanceId"
+    get:
+      $ref: "#/components/pathItems/SlotProxyOperation/get"
+    post:
+      $ref: "#/components/pathItems/SlotProxyOperation/post"
+    put:
+      $ref: "#/components/pathItems/SlotProxyOperation/put"
+    patch:
+      $ref: "#/components/pathItems/SlotProxyOperation/patch"
+    delete:
+      $ref: "#/components/pathItems/SlotProxyOperation/delete"
+
+  /v1/slots/{id}/proxy/{path}:
+    parameters:
+      - $ref: "#/components/parameters/InstanceId"
+      - name: path
+        in: path
+        required: true
+        schema:
+          type: string
+    get:
+      tags: [Proxy]
+      operationId: proxySlotGet
+      summary: Proxy HTTP GET or WebSocket Upgrade to slot UDS
+      security:
+        - bearerAuth: []
+        - mutualTLS: []
+      responses:
+        "101":
+          description: Switching Protocols (WebSocket upgraded)
+        "200":
+          description: Proxied upstream HTTP response
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    post:
+      tags: [Proxy]
+      operationId: proxySlotPost
+      summary: Proxy HTTP POST to slot UDS
+      security:
+        - bearerAuth: []
+        - mutualTLS: []
+      responses:
+        "200":
+          description: Proxied upstream HTTP response
+
+  /v1/capacity:
+    get:
+      tags: [Observability]
+      operationId: getCapacity
+      summary: Get executor host capacity summary
+      security:
+        - bearerAuth: []
+        - mutualTLS: []
+      responses:
+        "200":
+          description: Current executor capacity
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Capacity"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /v1/metrics:
+    get:
+      tags: [Observability]
+      operationId: getMetrics
+      summary: Prometheus text exposition metrics
+      security:
+        - bearerAuth: []
+        - mutualTLS: []
+      responses:
+        "200":
+          description: Prometheus exposition format
+          content:
+            text/plain:
+              schema:
+                type: string
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+    mutualTLS:
+      type: mutualTLS
+
+  parameters:
+    InstanceId:
+      name: id
+      in: path
+      required: true
+      description: Globally unique compute instance identifier
+      schema:
+        type: string
+        minLength: 1
+
+  responses:
+    Unauthorized:
+      description: Missing or invalid credentials
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    NotFound:
+      description: Slot not found on this executor
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+
+  pathItems:
+    SlotProxyOperation:
+      get:
+        tags: [Proxy]
+        operationId: proxySlotRootGet
+        summary: Proxy root GET or WebSocket Upgrade to slot UDS
+        security:
+          - bearerAuth: []
+          - mutualTLS: []
+        responses:
+          "101":
+            description: Switching Protocols (WebSocket upgraded)
+          "200":
+            description: Proxied upstream response
+      post:
+        tags: [Proxy]
+        operationId: proxySlotRootPost
+        summary: Proxy root POST to slot UDS
+        security:
+          - bearerAuth: []
+          - mutualTLS: []
+        responses:
+          "200":
+            description: Proxied upstream response
+      put:
+        tags: [Proxy]
+        operationId: proxySlotRootPut
+        summary: Proxy root PUT to slot UDS
+        security:
+          - bearerAuth: []
+          - mutualTLS: []
+        responses:
+          "200":
+            description: Proxied upstream response
+      patch:
+        tags: [Proxy]
+        operationId: proxySlotRootPatch
+        summary: Proxy root PATCH to slot UDS
+        security:
+          - bearerAuth: []
+          - mutualTLS: []
+        responses:
+          "200":
+            description: Proxied upstream response
+      delete:
+        tags: [Proxy]
+        operationId: proxySlotRootDelete
+        summary: Proxy root DELETE to slot UDS
+        security:
+          - bearerAuth: []
+          - mutualTLS: []
+        responses:
+          "200":
+            description: Proxied upstream response
+
+  schemas:
+    Mode:
+      type: string
+      enum:
+        - cloud_host
+        - autonomous_agent
+        - standalone_pair
+
+    IsolationLevel:
+      type: string
+      enum:
+        - L0
+        - L1
+        - L1+
+        - L2
+        - L3
+
+    SlotState:
+      type: string
+      enum:
+        - Free
+        - Preparing
+        - Starting
+        - Ready
+        - Busy
+        - Draining
+        - Stopping
+        - Revoking
+        - Failed
+
+    NetworkMode:
+      type: string
+      enum:
+        - shared
+        - isolated
+
+    MountKind:
+      type: string
+      description: Domain-agnostic mount kind mapped to concrete paths by the executor runtime profile.
+      enum:
+        - app-home
+        - workspace
+        - cache
+        - shared
+
+    ControlAction:
+      type: string
+      enum:
+        - auth
+        - bootstrap
+
+    Mount:
+      type: object
+      required: [kind, source]
+      properties:
+        kind:
+          $ref: "#/components/schemas/MountKind"
+        source:
+          type: string
+        target:
+          type: string
+        readOnly:
+          type: boolean
+          default: false
+
+    Limits:
+      type: object
+      properties:
+        memoryMiB:
+          type: integer
+          minimum: 0
+        cpuMilli:
+          type: integer
+          minimum: 0
+        pids:
+          type: integer
+          minimum: 0
+        tmpMiB:
+          type: integer
+          minimum: 0
+        heapMiB:
+          type: integer
+          minimum: 0
+
+    Lease:
+      type: object
+      required: [epoch, holder, expiresAt]
+      properties:
+        epoch:
+          type: integer
+          format: int64
+        holder:
+          type: string
+        expiresAt:
+          type: string
+          format: date-time
+
+    IdlePolicy:
+      type: object
+      properties:
+        suspendAfterSeconds:
+          type: integer
+          minimum: 0
+
+    AuthInjection:
+      type: object
+      properties:
+        controlPlaneUrl:
+          type: string
+          format: uri
+        accessToken:
+          type: string
+          format: password
+        tenantId:
+          type: string
+        principal:
+          description: Opaque JSON principal payload
+
+    EnsureRequest:
+      type: object
+      required: [instanceId, generation, mode, mounts, limits, lease]
+      properties:
+        instanceId:
+          type: string
+          minLength: 1
+        generation:
+          type: integer
+          format: int64
+        mode:
+          $ref: "#/components/schemas/Mode"
+        auth:
+          $ref: "#/components/schemas/AuthInjection"
+        pluginContext:
+          description: Opaque JSON object passed through untouched to executor plugins
+        mounts:
+          type: array
+          items:
+            $ref: "#/components/schemas/Mount"
+        limits:
+          $ref: "#/components/schemas/Limits"
+        network:
+          $ref: "#/components/schemas/NetworkMode"
+        lease:
+          $ref: "#/components/schemas/Lease"
+        idle:
+          $ref: "#/components/schemas/IdlePolicy"
+
+    EnsureResponse:
+      type: object
+      required: [instanceId, slot, state, isolationLevel, proxyBase]
+      properties:
+        instanceId:
+          type: string
+        slot:
+          type: integer
+        state:
+          $ref: "#/components/schemas/SlotState"
+        isolationLevel:
+          $ref: "#/components/schemas/IsolationLevel"
+        proxyBase:
+          type: string
+
+    Usage:
+      type: object
+      required: [memoryBytes, pids, cpuSeconds]
+      properties:
+        memoryBytes:
+          type: integer
+          format: int64
+        pids:
+          type: integer
+        cpuSeconds:
+          type: number
+          format: double
+
+    RuntimeSnapshot:
+      type: object
+      required: [activeTurns, activeTerminals, draining, liveStreams]
+      properties:
+        activeTurns:
+          type: integer
+        activeTerminals:
+          type: integer
+        draining:
+          type: boolean
+        liveStreams:
+          type: integer
+
+    SlotStatus:
+      type: object
+      required:
+        - instanceId
+        - generation
+        - slot
+        - state
+        - mode
+        - network
+        - isolationLevel
+        - leaseEpoch
+        - startedAt
+        - lastActiveAt
+        - usage
+        - runtime
+      properties:
+        instanceId:
+          type: string
+        generation:
+          type: integer
+          format: int64
+        slot:
+          type: integer
+        state:
+          $ref: "#/components/schemas/SlotState"
+        mode:
+          $ref: "#/components/schemas/Mode"
+        network:
+          $ref: "#/components/schemas/NetworkMode"
+        isolationLevel:
+          $ref: "#/components/schemas/IsolationLevel"
+        leaseEpoch:
+          type: integer
+          format: int64
+        startedAt:
+          type: string
+          format: date-time
+        lastActiveAt:
+          type: string
+          format: date-time
+        usage:
+          $ref: "#/components/schemas/Usage"
+        runtime:
+          $ref: "#/components/schemas/RuntimeSnapshot"
+
+    DrainRequest:
+      type: object
+      properties:
+        deadlineSeconds:
+          type: integer
+          minimum: 0
+
+    Capacity:
+      type: object
+      required:
+        - slotsTotal
+        - slotsUsed
+        - slotsWarm
+        - activeTurns
+        - draining
+        - isolationLevel
+        - memoryAvailableBytes
+      properties:
+        slotsTotal:
+          type: integer
+        slotsUsed:
+          type: integer
+        slotsWarm:
+          type: integer
+        activeTurns:
+          type: integer
+        draining:
+          type: boolean
+        isolationLevel:
+          $ref: "#/components/schemas/IsolationLevel"
+        memoryAvailableBytes:
+          type: integer
+          format: int64
+
+    ErrorCode:
+      type: string
+      enum:
+        - unauthenticated
+        - not_found
+        - conflict
+        - stale_epoch
+        - no_capacity
+        - invalid_mount
+        - mode_rejected
+        - draining
+        - internal
+
+    Error:
+      type: object
+      required: [code, message]
+      properties:
+        code:
+          $ref: "#/components/schemas/ErrorCode"
+        message:
+          type: string

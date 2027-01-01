@@ -331,3 +331,90 @@ class ConsoleModuleNav(HarnessModel):
     icon: str = ""
     admin_only: bool = Field(default=False, alias="adminOnly")
     order: int = 0
+
+
+# ---------------------------------------------------------------------------
+# 8. Optional Compute Module APIs (requires HARNESS_MODULE_COMPUTE=true)
+# ---------------------------------------------------------------------------
+
+InstanceProvider = Literal["supervisor_slot", "k8s_container", "cloud_vm"]
+InstanceDesiredState = Literal["running", "stopped"]
+InstancePhase = Literal["pending", "running", "suspended", "stopped", "error"]
+
+
+class InstanceLimits(HarnessModel):
+    """Technical resource limits for a compute instance."""
+
+    cpu_milli: int = 1000
+    memory_mib: int = 1024
+    pids: int = 256
+
+
+class InstanceMount(HarnessModel):
+    """Domain-agnostic storage mount binding for a compute instance."""
+
+    name: str
+    source: str
+    target: str = ""
+    read_only: bool = False
+
+
+class InstanceSpec(HarnessModel):
+    """Specification stored in instances.spec (compute module)."""
+
+    limits: InstanceLimits = Field(default_factory=InstanceLimits)
+    mounts: list[InstanceMount] = Field(default_factory=list)
+    idle_suspend_seconds: int = 1800
+
+    @field_validator("mounts", mode="before")
+    @classmethod
+    def _coerce_mounts(cls, value: Any) -> list[Any]:
+        return [] if value is None else value
+
+
+class Instance(HarnessModel):
+    """Compute instance returned by /v1/instances (optional compute module)."""
+
+    id: str
+    owner_id: str = Field(alias="ownerId")
+    node_id: str | None = Field(default=None, alias="nodeId")
+    provider: str
+    provider_ref: str = Field(default="", alias="providerRef")
+    desired_state: InstanceDesiredState = Field(alias="desiredState")
+    phase: InstancePhase
+    lease_epoch: int = Field(alias="leaseEpoch")
+    spec: InstanceSpec = Field(default_factory=InstanceSpec)
+    tunnel_base: str = Field(default="", alias="tunnelBase")
+    extra: dict[str, Any] = Field(default_factory=dict)
+    created_at: datetime = Field(alias="createdAt")
+    updated_at: datetime = Field(alias="updatedAt")
+
+    @field_validator("extra", mode="before")
+    @classmethod
+    def _coerce_extra(cls, value: Any) -> dict[str, Any]:
+        return {} if value is None else value
+
+
+class HostCapacity(HarnessModel):
+    """Southbound executor slot capacity reported on /v1/hosts (compute module)."""
+
+    slots_total: int = Field(default=0, alias="slotsTotal")
+    slots_used: int = Field(default=0, alias="slotsUsed")
+    slots_warm: int = Field(default=0, alias="slotsWarm")
+    active_turns: int = Field(default=0, alias="activeTurns")
+    draining: bool = False
+    isolation_level: str = Field(default="", alias="isolationLevel")
+    memory_available_bytes: int = Field(default=0, alias="memoryAvailableBytes")
+
+
+class HostNode(HarnessModel):
+    """Connected compute executor host returned by /v1/hosts (compute module)."""
+
+    host_id: str = Field(alias="hostId")
+    base_url: str = Field(alias="baseUrl")
+    provider: str
+    draining: bool = False
+    capacity: HostCapacity = Field(default_factory=HostCapacity)
+    memory_used_mib: int | None = Field(default=None, alias="memoryUsedMib")
+    memory_cap_mib: int | None = Field(default=None, alias="memoryCapMib")
+    last_heartbeat: datetime = Field(alias="lastHeartbeat")

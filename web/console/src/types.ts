@@ -138,3 +138,63 @@ export interface ConsoleModuleNav {
   adminOnly?: boolean;
   order?: number;
 }
+
+export type InstanceProvider = 'supervisor_slot' | 'k8s_container' | 'cloud_vm';
+export type InstanceDesiredState = 'running' | 'stopped';
+export type InstancePhase = 'pending' | 'running' | 'suspended' | 'stopped' | 'error';
+
+export interface InstanceLimits {
+  cpu_milli: number;
+  memory_mib: number;
+  pids: number;
+}
+
+export interface InstanceMount {
+  name: string;
+  source: string;
+  target: string;
+  read_only: boolean;
+}
+
+export interface InstanceSpec {
+  limits: InstanceLimits;
+  mounts: InstanceMount[];
+  idle_suspend_seconds: number;
+}
+
+export interface InstanceView {
+  id: string;
+  ownerId: string;
+  nodeId?: string;
+  provider: InstanceProvider | string;
+  providerRef: string;
+  desiredState: InstanceDesiredState;
+  phase: InstancePhase;
+  leaseEpoch: number;
+  spec: InstanceSpec;
+  tunnelBase: string;
+  extra?: Record<string, unknown>;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface HostCapacity {
+  slotsTotal: number;
+  slotsUsed: number;
+  slotsWarm: number;
+  activeTurns: number;
+  draining: boolean;
+  isolationLevel: string;
+  memoryAvailableBytes: number;
+}
+
+export interface HostView {
+  hostId: string;
+  baseUrl: string;
+  provider: string;
+  draining: boolean;
+  capacity: HostCapacity;
+  memoryUsedMib?: number;
+  memoryCapMib?: number;
+  lastHeartbeat: string;
+}

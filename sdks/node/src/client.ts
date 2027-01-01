@@ -1,6 +1,7 @@
 import { HarnessAPIError } from './errors.js';
 import { AuthResource } from './resources/auth.js';
 import { ConnectionsResource } from './resources/connections.js';
+import { InstancesResource } from './resources/instances.js';
 import { NodesResource } from './resources/nodes.js';
 import { PoliciesResource } from './resources/policies.js';
 import { RelaysResource } from './resources/relays.js';
@@ -117,6 +118,8 @@ export class HarnessControlClient implements RequestExecutor {
   readonly relays: RelaysResource;
   readonly connections: ConnectionsResource;
   readonly policies: PoliciesResource;
+  /** Optional compute module APIs (requires HARNESS_MODULE_COMPUTE=true). */
+  readonly instances: InstancesResource;
 
   constructor(options: HarnessControlClientOptions) {
     const cleanedBase = options.baseUrl?.trim().replace(/\/+$/, '');
@@ -143,6 +146,7 @@ export class HarnessControlClient implements RequestExecutor {
     this.relays = new RelaysResource(this);
     this.connections = new ConnectionsResource(this);
     this.policies = new PoliciesResource(this);
+    this.instances = new InstancesResource(this);
   }
 
   /** Set or clear the static Bearer JWT attached to authenticated requests. */

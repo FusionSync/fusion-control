@@ -421,6 +421,93 @@ paths:
                     items:
                       $ref: "#/components/schemas/ConsoleModuleNav"
 
+  # 8. Optional Compute Module (enabled via HARNESS_MODULE_COMPUTE=true)
+  /v1/instances:
+    get:
+      summary: List compute instances visible to caller (optional compute module)
+      responses:
+        "200":
+          description: Instance list
+    post:
+      summary: Create a compute instance (optional compute module)
+      responses:
+        "201":
+          description: Instance created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InstanceView"
+  /v1/instances/{id}:
+    get:
+      summary: Get compute instance by ID (optional compute module)
+      responses:
+        "200":
+          description: Instance details
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InstanceView"
+    delete:
+      summary: Delete compute instance, revoke slot, and archive linked node (optional compute module)
+      responses:
+        "200":
+          description: Instance deleted
+  /v1/instances/{id}/start:
+    post:
+      summary: Start or wake a compute instance (optional compute module)
+      responses:
+        "200":
+          description: Instance running
+  /v1/instances/{id}/suspend:
+    post:
+      summary: Suspend a compute instance while keeping Click-to-Wake enabled (optional compute module)
+      responses:
+        "200":
+          description: Instance suspended
+  /v1/instances/{id}/stop:
+    post:
+      summary: Stop a compute instance and set desired_state=stopped (optional compute module)
+      responses:
+        "200":
+          description: Instance stopped
+  /v1/instances/{id}/proxy/{path}:
+    get:
+      summary: HTTP streaming or WebSocket data-plane proxy to running slot (optional compute module)
+      responses:
+        "200":
+          description: Proxied upstream response
+    post:
+      summary: HTTP data-plane proxy POST to running slot (optional compute module)
+      responses:
+        "200":
+          description: Proxied upstream response
+  /v1/hosts:
+    get:
+      summary: List connected southbound executor hosts (admin, optional compute module)
+      responses:
+        "200":
+          description: Host list
+  /v1/hosts/register:
+    post:
+      summary: Register a southbound executor host (admin, optional compute module)
+      responses:
+        "200":
+          description: Host registered
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HostView"
+  /v1/hosts/heartbeat:
+    post:
+      summary: Report executor host slot capacity and memory headroom (admin, optional compute module)
+      responses:
+        "200":
+          description: Heartbeat recorded
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HostView"
+
 components:
   securitySchemes:
     BearerAuth:
@@ -757,3 +844,59 @@ components:
         event: { type: string }
         at: { type: string, format: date-time }
         detail: { type: object }
+    InstanceLimits:
+      type: object
+      properties:
+        cpu_milli: { type: integer }
+        memory_mib: { type: integer }
+        pids: { type: integer }
+    InstanceMount:
+      type: object
+      properties:
+        name: { type: string }
+        source: { type: string }
+        target: { type: string }
+        read_only: { type: boolean }
+    InstanceSpec:
+      type: object
+      properties:
+        limits: { $ref: "#/components/schemas/InstanceLimits" }
+        mounts: { type: array, items: { $ref: "#/components/schemas/InstanceMount" } }
+        idle_suspend_seconds: { type: integer }
+    InstanceView:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        ownerId: { type: string, format: uuid }
+        nodeId: { type: string, format: uuid }
+        provider: { type: string }
+        providerRef: { type: string }
+        desiredState: { type: string, enum: [running, stopped] }
+        phase: { type: string, enum: [pending, running, suspended, stopped, error] }
+        leaseEpoch: { type: integer }
+        spec: { $ref: "#/components/schemas/InstanceSpec" }
+        tunnelBase: { type: string }
+        extra: { type: object }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    HostCapacity:
+      type: object
+      properties:
+        slotsTotal: { type: integer }
+        slotsUsed: { type: integer }
+        slotsWarm: { type: integer }
+        activeTurns: { type: integer }
+        draining: { type: boolean }
+        isolationLevel: { type: string }
+        memoryAvailableBytes: { type: integer }
+    HostView:
+      type: object
+      properties:
+        hostId: { type: string }
+        baseUrl: { type: string }
+        provider: { type: string }
+        draining: { type: boolean }
+        capacity: { $ref: "#/components/schemas/HostCapacity" }
+        memoryUsedMib: { type: integer }
+        memoryCapMib: { type: integer }
+        lastHeartbeat: { type: string, format: date-time }

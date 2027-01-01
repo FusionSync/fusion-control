@@ -18,8 +18,11 @@ import (
 	"github.com/FusionSync/harness-control/internal/control/policy"
 	ctlsignal "github.com/FusionSync/harness-control/internal/control/signal"
 	"github.com/FusionSync/harness-control/internal/control/store"
+	"github.com/FusionSync/harness-control/internal/modules/compute"
 	"github.com/FusionSync/harness-control/pkg/sdk/controlv1"
 	"github.com/FusionSync/harness-control/pkg/sdk/meshv1"
+	"github.com/FusionSync/harness-control/pkg/server"
+	southboundv1 "github.com/FusionSync/harness-control/pkg/southbound/v1"
 )
 
 func repoRoot(t *testing.T) string {
@@ -122,10 +125,33 @@ func TestOpenAPIControlV1LiveGinRouteAlignment(t *testing.T) {
 		CompatPrefixes: []string{"/client"},
 	})
 
-	// Convert Gin `:param` / `*param` syntax to OpenAPI `{param}` syntax and assert 100% bijective equality!
-	ginPaths := make(map[string]bool)
+	// Convert Gin `:param` / `*param` syntax to OpenAPI `{param}` syntax.
 	paramRe := regexp.MustCompile(`[:*]([A-Za-z0-9_]+)`)
+
+	// 1. Core-only server (compute OFF) must NOT expose /v1/instances or /v1/hosts.
+	corePaths := make(map[string]bool)
 	for _, ri := range srv.Engine().Routes() {
+		oaPath := paramRe.ReplaceAllString(ri.Path, `{$1}`)
+		corePaths[oaPath] = true
+		if strings.HasPrefix(oaPath, "/v1/instances") || strings.HasPrefix(oaPath, "/v1/hosts") {
+			t.Errorf("core server with compute disabled must not register %q", oaPath)
+		}
+	}
+
+	// 2. Full server (compute ON) must match control-v1.yaml 100% bijectively!
+	fullCfg := server.DefaultConfig()
+	fullCfg.Modules.Compute.Enabled = true
+	fullSrv, err := server.New(ctx, fullCfg)
+	if err != nil {
+		t.Fatalf("server.New: %v", err)
+	}
+	defer fullSrv.Close()
+	if _, err := compute.Register(ctx, fullSrv, compute.OptionsFromConfig(fullCfg)); err != nil {
+		t.Fatalf("compute.Register: %v", err)
+	}
+
+	ginPaths := make(map[string]bool)
+	for _, ri := range fullSrv.Engine().Routes() {
 		oaPath := paramRe.ReplaceAllString(ri.Path, `{$1}`)
 		ginPaths[oaPath] = true
 	}
@@ -156,6 +182,12 @@ func TestOpenAPIControlV1LiveGinRouteAlignment(t *testing.T) {
 		"ConnectionRecordView":   reflect.TypeOf(controlv1.ConnectionRecordView{}),
 		"PolicyRuleView":         reflect.TypeOf(controlv1.PolicyRuleView{}),
 		"ConsoleModuleNav":       reflect.TypeOf(controlv1.ConsoleModuleNav{}),
+		"InstanceLimits":         reflect.TypeOf(controlv1.InstanceLimits{}),
+		"InstanceMount":          reflect.TypeOf(controlv1.InstanceMount{}),
+		"InstanceSpec":           reflect.TypeOf(controlv1.InstanceSpec{}),
+		"InstanceView":           reflect.TypeOf(controlv1.InstanceView{}),
+		"HostCapacity":           reflect.TypeOf(controlv1.HostCapacity{}),
+		"HostView":               reflect.TypeOf(controlv1.HostView{}),
 		"MeshChallengeRequest":   reflect.TypeOf(meshv1.ChallengeRequest{}),
 		"MeshChallengeResponse":  reflect.TypeOf(meshv1.ChallengeResponse{}),
 		"MeshRegisterRequest":    reflect.TypeOf(meshv1.RegisterRequest{}),
@@ -175,6 +207,47 @@ func TestOpenAPIControlV1LiveGinRouteAlignment(t *testing.T) {
 		"MeshAuditReport":        reflect.TypeOf(meshv1.AuditReport{}),
 	}
 	verifyGoDTOFieldsInOpenAPI(t, "control-v1.yaml", spec, dtoTypes)
+}
+
+func TestOpenAPISouthboundV1Alignment(t *testing.T) {
+	spec := readRepoFile(t, "api/openapi/southbound-v1.yaml")
+	if !strings.HasPrefix(spec, "openapi: 3.1.0") {
+		t.Fatalf("southbound-v1.yaml must declare openapi: 3.1.0")
+	}
+	paths := extractYAMLTopLevelMapKeys(spec, "paths:")
+	expectedRoutes := []string{
+		southboundv1.RouteHealthz,
+		southboundv1.RouteReadyz,
+		southboundv1.RouteSlots,
+		southboundv1.RouteSlot,
+		southboundv1.RouteSlotDrain,
+		southboundv1.RouteSlotCtrl,
+		southboundv1.RouteCapacity,
+		southboundv1.RouteMetrics,
+		"/v1/slots/{id}/proxy",
+		"/v1/slots/{id}/proxy/{path}",
+	}
+	for _, route := range expectedRoutes {
+		if !paths[route] {
+			t.Errorf("southbound-v1.yaml missing route %q", route)
+		}
+	}
+	verifyInternalRefs(t, "southbound-v1.yaml", spec)
+	verifyGoDTOFieldsInOpenAPI(t, "southbound-v1.yaml", spec, map[string]reflect.Type{
+		"Mount":           reflect.TypeOf(southboundv1.Mount{}),
+		"Limits":          reflect.TypeOf(southboundv1.Limits{}),
+		"Lease":           reflect.TypeOf(southboundv1.Lease{}),
+		"IdlePolicy":      reflect.TypeOf(southboundv1.IdlePolicy{}),
+		"AuthInjection":   reflect.TypeOf(southboundv1.AuthInjection{}),
+		"EnsureRequest":   reflect.TypeOf(southboundv1.EnsureRequest{}),
+		"EnsureResponse":  reflect.TypeOf(southboundv1.EnsureResponse{}),
+		"Usage":           reflect.TypeOf(southboundv1.Usage{}),
+		"RuntimeSnapshot": reflect.TypeOf(southboundv1.RuntimeSnapshot{}),
+		"SlotStatus":      reflect.TypeOf(southboundv1.SlotStatus{}),
+		"DrainRequest":    reflect.TypeOf(southboundv1.DrainRequest{}),
+		"Capacity":        reflect.TypeOf(southboundv1.Capacity{}),
+		"Error":           reflect.TypeOf(southboundv1.Error{}),
+	})
 }
 
 func extractYAMLTopLevelMapKeys(doc, sectionHeader string) map[string]bool {
@@ -343,11 +416,12 @@ func TestRepositorySanitizationClean(t *testing.T) {
 	// Official Chinese i18n locale catalogs and explicit i18n localization unit tests
 	// are the ONLY files permitted to contain CJK characters.
 	allowedCJKFiles := map[string]bool{
-		filepath.Join("internal", "control", "i18n", "locales", "zh-CN.json"): true,
-		filepath.Join("web", "console", "src", "locales", "zh-CN.json"):       true,
-		filepath.Join("examples", "embedded-module", "locales", "zh-CN.json"): true,
-		filepath.Join("internal", "control", "i18n", "i18n_test.go"):          true,
-		filepath.Join("internal", "control", "api", "i18n_test.go"):           true,
+		filepath.Join("internal", "control", "i18n", "locales", "zh-CN.json"):    true,
+		filepath.Join("internal", "modules", "compute", "locales", "zh-CN.json"): true,
+		filepath.Join("web", "console", "src", "locales", "zh-CN.json"):          true,
+		filepath.Join("examples", "embedded-module", "locales", "zh-CN.json"):    true,
+		filepath.Join("internal", "control", "i18n", "i18n_test.go"):             true,
+		filepath.Join("internal", "control", "api", "i18n_test.go"):              true,
 	}
 
 	isCodeOrSpec := func(rel string) bool {

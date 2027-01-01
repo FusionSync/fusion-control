@@ -1,9 +1,10 @@
-// Command harness-control is the Layer 1 connectivity control plane:
-//   - 5-table PostgreSQL 16 schema (users, nodes, relay_endpoints, connection_records, policy_rules)
-//   - go-redis/v9 distributed leases, pairing codes, and live node presence
-//   - Gin + validator/v10 REST API + gorilla/websocket signaling hub + optional /internal/derp/verify
-//   - Domain-agnostic Policy Center with module callbacks, runtime registration, and Ed25519 tickets
-//   - Embedded Mantine v7 web console at /console
+// Command harness-control is the single master control program for the Harness matrix:
+//   - Core connectivity control plane (always on): 5 tables (users, nodes, relay_endpoints,
+//     connection_records, policy_rules), auth, signaling WS, optional /internal/derp/verify,
+//     domain-agnostic Policy Center with Ed25519 tickets, and /console UI.
+//   - Optional built-in compute module (HARNESS_MODULE_COMPUTE=true, default off):
+//     instances table, scheduling, Redis leases, Click-to-Wake, /v1/instances & /v1/hosts,
+//     southbound executor driver (pkg/southbound/v1), and Instances/Hosts console pages.
 package main
 
 import (
@@ -14,6 +15,7 @@ import (
 	"os/signal"
 	"syscall"
 
+	"github.com/FusionSync/harness-control/internal/modules/compute"
 	"github.com/FusionSync/harness-control/pkg/server"
 )
 
@@ -39,6 +41,13 @@ func run(logger *slog.Logger) error {
 		return err
 	}
 	defer srv.Close()
+
+	if cfg.Modules.Compute.Enabled {
+		if _, err := compute.Register(ctx, srv, compute.OptionsFromConfig(cfg)); err != nil {
+			return fmt.Errorf("register compute module: %w", err)
+		}
+		logger.Info("enabled optional compute module (HARNESS_MODULE_COMPUTE=true)")
+	}
 
 	return srv.Run(ctx)
 }

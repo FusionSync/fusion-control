@@ -120,6 +120,68 @@ func (c *HTTPClient) ListConsoleModules(ctx context.Context) ([]ConsoleModuleNav
 	return resp.Modules, err
 }
 
+// Optional compute module APIs (HARNESS_MODULE_COMPUTE=true)
+
+func (c *HTTPClient) ListInstances(ctx context.Context) ([]InstanceView, error) {
+	var resp struct {
+		Instances []InstanceView `json:"instances"`
+	}
+	err := c.doJSON(ctx, http.MethodGet, RouteInstances, nil, &resp)
+	return resp.Instances, err
+}
+
+func (c *HTTPClient) CreateInstance(ctx context.Context, req CreateInstanceRequest) (InstanceView, error) {
+	var out InstanceView
+	err := c.doJSON(ctx, http.MethodPost, RouteInstances, req, &out)
+	return out, err
+}
+
+func (c *HTTPClient) GetInstance(ctx context.Context, instanceID string) (InstanceView, error) {
+	var out InstanceView
+	err := c.doJSON(ctx, http.MethodGet, "/v1/instances/"+url.PathEscape(instanceID), nil, &out)
+	return out, err
+}
+
+func (c *HTTPClient) StartInstance(ctx context.Context, instanceID string) (InstanceView, error) {
+	var out InstanceView
+	err := c.doJSON(ctx, http.MethodPost, "/v1/instances/"+url.PathEscape(instanceID)+"/start", nil, &out)
+	return out, err
+}
+
+func (c *HTTPClient) SuspendInstance(ctx context.Context, instanceID string) (InstanceView, error) {
+	var out InstanceView
+	err := c.doJSON(ctx, http.MethodPost, "/v1/instances/"+url.PathEscape(instanceID)+"/suspend", nil, &out)
+	return out, err
+}
+
+func (c *HTTPClient) StopInstance(ctx context.Context, instanceID string) (InstanceView, error) {
+	var out InstanceView
+	err := c.doJSON(ctx, http.MethodPost, "/v1/instances/"+url.PathEscape(instanceID)+"/stop", nil, &out)
+	return out, err
+}
+
+func (c *HTTPClient) DeleteInstance(ctx context.Context, instanceID string) error {
+	return c.doJSON(ctx, http.MethodDelete, "/v1/instances/"+url.PathEscape(instanceID), nil, nil)
+}
+
+func (c *HTTPClient) ListHosts(ctx context.Context) ([]HostView, error) {
+	var resp struct {
+		Hosts []HostView `json:"hosts"`
+	}
+	err := c.doJSON(ctx, http.MethodGet, RouteHosts, nil, &resp)
+	return resp.Hosts, err
+}
+
+func (c *HTTPClient) RegisterHost(ctx context.Context, hostID, baseURL, provider string) (HostView, error) {
+	var out HostView
+	err := c.doJSON(ctx, http.MethodPost, RouteHostsRegister, map[string]string{
+		"hostId":   hostID,
+		"baseUrl":  baseURL,
+		"provider": provider,
+	}, &out)
+	return out, err
+}
+
 func (c *HTTPClient) doJSON(ctx context.Context, method, path string, in, out any) error {
 	var bodyReader io.Reader
 	if in != nil {

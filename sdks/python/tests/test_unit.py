@@ -457,3 +457,67 @@ async def test_async_client_context_and_overrides() -> None:
     assert ("/v1/auth/me", "en-US") in seen_headers
     assert not async_http.is_closed
     await async_http.aclose()
+
+
+def test_optional_compute_module_instances_and_hosts() -> None:
+    inst_id = "01950000-0000-7000-8000-000000000099"
+
+    def _inst(phase: str = "suspended") -> dict:
+        return {
+            "id": inst_id,
+            "ownerId": USER_ID,
+            "provider": "supervisor_slot",
+            "providerRef": "host-1/slot_0",
+            "desiredState": "running",
+            "phase": phase,
+            "leaseEpoch": 2,
+            "spec": {"limits": {"cpu_milli": 1000, "memory_mib": 1024, "pids": 256}, "mounts": [], "idle_suspend_seconds": 1800},
+            "tunnelBase": f"http://control.example.com/v1/instances/{inst_id}/proxy",
+            "createdAt": NOW_ISO,
+            "updatedAt": NOW_ISO,
+        }
+
+    def _host() -> dict:
+        return {
+            "hostId": "host-1",
+            "baseUrl": "http://10.0.0.9:8443",
+            "provider": "supervisor_slot",
+            "draining": False,
+            "capacity": {"slotsTotal": 8, "slotsUsed": 1, "slotsWarm": 7, "activeTurns": 0, "draining": False, "isolationLevel": "L1", "memoryAvailableBytes": 1024},
+            "lastHeartbeat": NOW_ISO,
+        }
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        m, p = req.method, req.url.path
+        if m == "GET" and p == "/v1/instances":
+            return httpx.Response(200, json={"instances": [_inst()]})
+        if m == "POST" and p == "/v1/instances":
+            return httpx.Response(201, json=_inst())
+        if m == "GET" and p == f"/v1/instances/{inst_id}":
+            return httpx.Response(200, json=_inst())
+        if m == "POST" and p == f"/v1/instances/{inst_id}/start":
+            return httpx.Response(200, json=_inst("running"))
+        if m == "POST" and p == f"/v1/instances/{inst_id}/suspend":
+            return httpx.Response(200, json=_inst("suspended"))
+        if m == "POST" and p == f"/v1/instances/{inst_id}/stop":
+            return httpx.Response(200, json=_inst("stopped"))
+        if m == "DELETE" and p == f"/v1/instances/{inst_id}":
+            return httpx.Response(200, json={"ok": True})
+        if m == "GET" and p == "/v1/hosts":
+            return httpx.Response(200, json={"hosts": [_host()]})
+        if m == "POST" and p == "/v1/hosts/register":
+            return httpx.Response(200, json=_host())
+        return httpx.Response(404, json={"code": "not_found", "message": f"{m} {p}"})
+
+    http_client = httpx.Client(transport=httpx.MockTransport(handler))
+    with HarnessClient("http://control.example.com", token="tok", http_client=http_client) as client:
+        assert len(client.instances.list()) == 1
+        assert client.instances.create(provider="supervisor_slot").id == inst_id
+        assert client.instances.get(inst_id).id == inst_id
+        assert client.instances.start(inst_id).phase == "running"
+        assert client.instances.suspend(inst_id).phase == "suspended"
+        assert client.instances.stop(inst_id).phase == "stopped"
+        assert client.instances.delete(inst_id).ok is True
+        assert len(client.instances.list_hosts()) == 1
+        assert client.instances.register_host("host-1", "http://10.0.0.9:8443").host_id == "host-1"
+    http_client.close()

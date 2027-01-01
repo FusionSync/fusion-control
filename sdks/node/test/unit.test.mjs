@@ -359,3 +359,57 @@ test('maps non-2xx JSON and plain-text errors to HarnessAPIError', async () => {
     },
   );
 });
+
+test('covers optional compute-module instances and hosts APIs', async () => {
+  const INST_ID = '01950000-0000-7000-8000-000000000099';
+  const sampleInst = (phase = 'suspended') => ({
+    id: INST_ID,
+    ownerId: USER_ID,
+    provider: 'supervisor_slot',
+    providerRef: 'host-1/slot_0',
+    desiredState: 'running',
+    phase,
+    leaseEpoch: 2,
+    spec: { limits: { cpu_milli: 1000, memory_mib: 1024, pids: 256 }, mounts: [], idle_suspend_seconds: 1800 },
+    tunnelBase: `http://control.example.com/v1/instances/${INST_ID}/proxy`,
+    createdAt: NOW_ISO,
+    updatedAt: NOW_ISO,
+  });
+  const sampleHost = () => ({
+    hostId: 'host-1',
+    baseUrl: 'http://10.0.0.9:8443',
+    provider: 'supervisor_slot',
+    draining: false,
+    capacity: { slotsTotal: 8, slotsUsed: 1, slotsWarm: 7, activeTurns: 0, draining: false, isolationLevel: 'L1', memoryAvailableBytes: 1024 },
+    lastHeartbeat: NOW_ISO,
+  });
+
+  const client = new HarnessControlClient({
+    baseUrl: 'http://control.example.com',
+    token: 'tok-admin',
+    fetch: async (input, init) => {
+      const url = new URL(String(input));
+      const m = (init?.method ?? 'GET').toUpperCase();
+      if (m === 'GET' && url.pathname === '/v1/instances') return jsonResponse({ instances: [sampleInst()] });
+      if (m === 'POST' && url.pathname === '/v1/instances') return jsonResponse(sampleInst(), 201);
+      if (m === 'GET' && url.pathname === `/v1/instances/${INST_ID}`) return jsonResponse(sampleInst());
+      if (m === 'POST' && url.pathname === `/v1/instances/${INST_ID}/start`) return jsonResponse(sampleInst('running'));
+      if (m === 'POST' && url.pathname === `/v1/instances/${INST_ID}/suspend`) return jsonResponse(sampleInst('suspended'));
+      if (m === 'POST' && url.pathname === `/v1/instances/${INST_ID}/stop`) return jsonResponse(sampleInst('stopped'));
+      if (m === 'DELETE' && url.pathname === `/v1/instances/${INST_ID}`) return jsonResponse({ ok: true });
+      if (m === 'GET' && url.pathname === '/v1/hosts') return jsonResponse({ hosts: [sampleHost()] });
+      if (m === 'POST' && url.pathname === '/v1/hosts/register') return jsonResponse(sampleHost());
+      return jsonResponse({ code: 'not_found', message: `${m} ${url.pathname}` }, 404);
+    },
+  });
+
+  assert.equal((await client.instances.list()).length, 1);
+  assert.equal((await client.instances.create({ provider: 'supervisor_slot' })).id, INST_ID);
+  assert.equal((await client.instances.get(INST_ID)).id, INST_ID);
+  assert.equal((await client.instances.start(INST_ID)).phase, 'running');
+  assert.equal((await client.instances.suspend(INST_ID)).phase, 'suspended');
+  assert.equal((await client.instances.stop(INST_ID)).phase, 'stopped');
+  assert.equal((await client.instances.delete(INST_ID)).ok, true);
+  assert.equal((await client.instances.listHosts()).length, 1);
+  assert.equal((await client.instances.registerHost({ hostId: 'host-1', baseUrl: 'http://10.0.0.9:8443' })).hostId, 'host-1');
+});

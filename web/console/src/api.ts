@@ -6,6 +6,11 @@ import type {
   ConnectionRecordView,
   ConsoleModuleNav,
   DomainCapabilities,
+  HostView,
+  InstanceDesiredState,
+  InstanceProvider,
+  InstanceSpec,
+  InstanceView,
   NodeStatus,
   NodeView,
   PairingCodeResponse,
@@ -412,9 +417,68 @@ export const api = {
     });
   },
 
-  // 7. Console Extension Modules
+  // 7. Console Extension Navigation
   async listConsoleModules(): Promise<ConsoleModuleNav[]> {
     const res = await request<{ modules: ConsoleModuleNav[] }>('/v1/console/modules');
     return res.modules ?? [];
+  },
+
+  // 8. Optional Compute Module (enabled via HARNESS_MODULE_COMPUTE=true)
+  async listInstances(filter?: {
+    owner_id?: string;
+    phase?: string;
+    provider?: string;
+  }): Promise<InstanceView[]> {
+    const qs = buildQuery({
+      owner_id: filter?.owner_id,
+      phase: filter?.phase,
+      provider: filter?.provider,
+    });
+    const res = await request<{ instances: InstanceView[] }>(`/v1/instances${qs}`);
+    return res.instances ?? [];
+  },
+
+  createInstance(input: {
+    ownerId?: string;
+    nodeId?: string;
+    provider?: InstanceProvider;
+    desiredState?: InstanceDesiredState;
+    spec?: InstanceSpec;
+    extra?: Record<string, unknown>;
+    startNow?: boolean;
+  }): Promise<InstanceView> {
+    return request<InstanceView>('/v1/instances', {
+      method: 'POST',
+      body: input,
+    });
+  },
+
+  startInstance(id: string): Promise<InstanceView> {
+    return request<InstanceView>(`/v1/instances/${encodeURIComponent(id)}/start`, {
+      method: 'POST',
+    });
+  },
+
+  suspendInstance(id: string): Promise<InstanceView> {
+    return request<InstanceView>(`/v1/instances/${encodeURIComponent(id)}/suspend`, {
+      method: 'POST',
+    });
+  },
+
+  stopInstance(id: string): Promise<InstanceView> {
+    return request<InstanceView>(`/v1/instances/${encodeURIComponent(id)}/stop`, {
+      method: 'POST',
+    });
+  },
+
+  deleteInstance(id: string): Promise<{ ok: boolean }> {
+    return request<{ ok: boolean }>(`/v1/instances/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    });
+  },
+
+  async listHosts(): Promise<HostView[]> {
+    const res = await request<{ hosts: HostView[] }>('/v1/hosts');
+    return res.hosts ?? [];
   },
 };

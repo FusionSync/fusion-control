@@ -2,7 +2,8 @@ package controlv1
 
 import "context"
 
-// Client is the northbound connectivity control-plane client contract of harness-control.
+// Client is the northbound control-plane client contract of harness-control.
+// Instance and Host methods require the optional compute module (HARNESS_MODULE_COMPUTE=true).
 type Client interface {
 	Setup(ctx context.Context, username, password, displayName string) (AuthTokenResponse, error)
 	Login(ctx context.Context, username, password string) (AuthTokenResponse, error)
@@ -11,6 +12,17 @@ type Client interface {
 	ArchiveNode(ctx context.Context, nodeID string) (NodeView, error)
 	ListRelays(ctx context.Context) ([]RelayView, error)
 	ListConsoleModules(ctx context.Context) ([]ConsoleModuleNav, error)
+
+	// Optional compute module APIs (HARNESS_MODULE_COMPUTE=true)
+	ListInstances(ctx context.Context) ([]InstanceView, error)
+	CreateInstance(ctx context.Context, req CreateInstanceRequest) (InstanceView, error)
+	GetInstance(ctx context.Context, instanceID string) (InstanceView, error)
+	StartInstance(ctx context.Context, instanceID string) (InstanceView, error)
+	SuspendInstance(ctx context.Context, instanceID string) (InstanceView, error)
+	StopInstance(ctx context.Context, instanceID string) (InstanceView, error)
+	DeleteInstance(ctx context.Context, instanceID string) error
+	ListHosts(ctx context.Context) ([]HostView, error)
+	RegisterHost(ctx context.Context, hostID, baseURL, provider string) (HostView, error)
 }
 
 // WebhookVerifier verifies inbound signed webhook deliveries.

@@ -43,6 +43,14 @@ func Defaults() Config {
 			VerifyEnabled:   false,
 			VerifyMatchMode: DERPVerifyModeExtraOrPubkey,
 		},
+		Modules: ModulesConfig{
+			Compute: ComputeModuleConfig{
+				Enabled:        false,
+				LeaseTTL:       30 * time.Second,
+				WakeHoldTTL:    30 * time.Second,
+				WakeRetryAfter: 1500 * time.Millisecond,
+			},
+		},
 		CompatPrefixes: []string{"/client"},
 	}
 }
@@ -168,6 +176,46 @@ func LoadFrom(lookup func(string) (string, bool)) (Config, error) {
 	}
 	if cfg.DERP.VerifyMatchMode == "" {
 		cfg.DERP.VerifyMatchMode = DERPVerifyModeExtraOrPubkey
+	}
+
+	// Optional built-in compute module (HARNESS_MODULE_COMPUTE=true, default false).
+	if v, ok := lookup("HARNESS_MODULE_COMPUTE"); ok && strings.TrimSpace(v) != "" {
+		b, err := strconv.ParseBool(strings.TrimSpace(v))
+		if err != nil {
+			return Config{}, fmt.Errorf("%w: HARNESS_MODULE_COMPUTE: %v", ErrInvalidConfig, err)
+		}
+		cfg.Modules.Compute.Enabled = b
+	}
+	if v, ok := lookup("HARNESS_COMPUTE_SUPERVISOR_TOKEN_FILE"); ok && strings.TrimSpace(v) != "" {
+		cfg.Modules.Compute.SupervisorTokenFile = strings.TrimSpace(v)
+	} else if v, ok := lookup("HARNESS_CONTROL_SUPERVISOR_TOKEN_FILE"); ok && strings.TrimSpace(v) != "" {
+		cfg.Modules.Compute.SupervisorTokenFile = strings.TrimSpace(v)
+	}
+	if v, ok := lookup("HARNESS_COMPUTE_SUPERVISOR_TOKEN"); ok && strings.TrimSpace(v) != "" {
+		cfg.Modules.Compute.SupervisorToken = strings.TrimSpace(v)
+	} else if v, ok := lookup("HARNESS_CONTROL_SUPERVISOR_TOKEN"); ok && strings.TrimSpace(v) != "" {
+		cfg.Modules.Compute.SupervisorToken = strings.TrimSpace(v)
+	}
+	if v, ok := lookup("HARNESS_COMPUTE_LEASE_TTL"); ok && strings.TrimSpace(v) != "" {
+		d, err := time.ParseDuration(strings.TrimSpace(v))
+		if err != nil || d <= 0 {
+			return Config{}, fmt.Errorf("%w: HARNESS_COMPUTE_LEASE_TTL: invalid duration", ErrInvalidConfig)
+		}
+		cfg.Modules.Compute.LeaseTTL = d
+	}
+	if v, ok := lookup("HARNESS_COMPUTE_WAKE_HOLD_TTL"); ok && strings.TrimSpace(v) != "" {
+		d, err := time.ParseDuration(strings.TrimSpace(v))
+		if err != nil || d <= 0 {
+			return Config{}, fmt.Errorf("%w: HARNESS_COMPUTE_WAKE_HOLD_TTL: invalid duration", ErrInvalidConfig)
+		}
+		cfg.Modules.Compute.WakeHoldTTL = d
+	}
+	if v, ok := lookup("HARNESS_COMPUTE_WAKE_RETRY_AFTER"); ok && strings.TrimSpace(v) != "" {
+		d, err := time.ParseDuration(strings.TrimSpace(v))
+		if err != nil || d <= 0 {
+			return Config{}, fmt.Errorf("%w: HARNESS_COMPUTE_WAKE_RETRY_AFTER: invalid duration", ErrInvalidConfig)
+		}
+		cfg.Modules.Compute.WakeRetryAfter = d
 	}
 
 	// Compat wire prefixes.

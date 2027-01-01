@@ -1,19 +1,21 @@
 # harness-control
 
-**Layer 1 connectivity control plane and domain-agnostic policy base for the Harness open-source matrix.**
+**The single master control program for the Harness open-source matrix, built on a pure connectivity core with an optional compute module and a versioned southbound executor contract.**
 
 > For the overall vision, glossary, layer map, and design iron laws across all repositories, see [`WORLD.md`](../harness/WORLD.md).
 
 ## What This Repo Is Not (Boundaries First)
 
-`harness-control` is strictly **Layer 1 connectivity middleware**. It deliberately does **not** contain:
+`harness-control` is the **master control program** (analogous to the Kubernetes API server). It deliberately does **not** contain:
 
-- Compute instance scheduling, container supervisors, or host registries (owned by L3 `harness-sandbox`).
-- Application-specific business domains or remote shell/workspace protocols (owned by L2 `harness-mesh` or third-party modules).
+- Executor or container runtime implementations: bubblewrap isolation, slot process management, inner secret masking, or OS-level cgroups (owned by execution-only `harness-sandbox`).
+- Application-specific business domains or DSH-specific paths such as `.dsh` / `dsh-home` (owned by `harness-mesh` at L2 and executor runtime profiles in `harness-sandbox`).
 - Multi-tenant billing, organization trees, or enterprise asset inventories (owned by upstream business platforms integrating via SDKs).
-- Bulk data-plane proxying (end-to-end encrypted data flows directly between peers via LAN, WebRTC P2P, or Tailscale `derper`).
+- Bulk peer-to-peer data-plane proxying for DeviceNet mesh traffic (end-to-end encrypted peer traffic flows directly via LAN, WebRTC P2P, or Tailscale `derper`).
 
 ## What This Repo Owns
+
+### 1. Core Connectivity Control Plane (Always On)
 
 - **5-table PostgreSQL 16 schema** (plus pure-Go SQLite parity for local dev/tests) managed strictly with versioned `goose/v3` SQL migrations:
   1. `users` — standalone local accounts (bcrypt + JWT) and external OIDC/JWT shadow users.
@@ -23,12 +25,27 @@
   5. `policy_rules` — source-prioritized (`admin=100 > external=50 > owner=10`), Deny-Overrides ACL store with open `domain`, `resource_type`, and `action` strings.
 - **DeviceNet enrollment & signaling**: Ed25519 challenge/register/ready wire protocol (`/v1/mesh/devicenet/*` + `/client/devicenet/*` compat), `gorilla/websocket` signaling hub (`/v1/signal/ws`), and `go-redis/v9` distributed presence, leases, and one-time pairing codes.
 - **Optional Tailscale `derper` admission callback**: `POST /internal/derp/verify` compatible with `derper --verify-client-url`, gated behind `HARNESS_CONTROL_DERP_VERIFY_ENABLED`.
-- **Domain-agnostic Policy Center**: empty capability registry by default; in-process modules register `DomainHandler` callbacks via `pkg/server`, external processes register capability dictionaries via `POST /v1/policy/capabilities`, and PEPs verify short-lived Ed25519 offline tickets (`POST /v1/policy/ticket`).
-- **Embeddable Go library (`pkg/server`)**: run standalone via `cmd/harness-control` or embed inside a higher-layer Go binary with extra migrations, policy handlers, Gin routes, i18n catalogs, and console navigation modules (`GET /v1/console/modules` + `/console/ext/<module>/*`).
-- **Embedded Mantine v7 `/console` web UI** (English + Simplified Chinese): Nodes, Connections, Topology (`@antv/x6`), Relays, Policy Rules, Capabilities, Users, and Account.
-- **Official SDKs & OpenAPI 3.1**: Go (`pkg/sdk/controlv1`, `pkg/sdk/meshv1`), Node.js/TypeScript (`@harness-control/sdk`), Python (`harness-control-sdk`), and `api/openapi/control-v1.yaml`.
+- **Domain-agnostic Policy Center**: empty capability registry by default (core registers `"mesh"`); modules register `DomainHandler` callbacks via `pkg/server`, external processes (like `harness-mesh`) register capability dictionaries at runtime via `POST /v1/policy/capabilities`, and PEPs verify short-lived Ed25519 offline tickets (`POST /v1/policy/ticket`).
 
-## Position in the Harness Layer Map
+### 2. Optional Compute Module (`HARNESS_MODULE_COMPUTE=true`, Default Off)
+
+Registered through the exact same `pkg/server` module mechanism (`internal/modules/compute`):
+
+- **Off (default)**: zero `instances` migration (exactly 5 tables), no `compute` policy domain, no `/v1/instances` or `/v1/hosts` endpoints, and no Instances/Hosts pages in `/console`.
+- **On (`HARNESS_MODULE_COMPUTE=true`)**: migrates `instances` (isolated `goose_db_version_compute`, zero foreign keys, nullable `node_id`), exposes `/v1/instances` and `/v1/hosts`, registers the `compute` policy domain + `DomainHandler`, enables Redis single-writer leases + DB CAS `lease_epoch` fencing, Click-to-Wake (`SetWakeHook` + `OnNodeReady`), `ProviderRegistry` + `SupervisorSlotProvider` (using domain-agnostic mount kinds `app-home`, `workspace`, `cache`, `shared`), and reveals Instances & Hosts pages in `/console`.
+
+### 3. Southbound Executor Protocol (`pkg/southbound/v1`)
+
+- Versioned Go types and HTTP client (`pkg/southbound/v1`) plus OpenAPI 3.1 contract (`api/openapi/southbound-v1.yaml`) defining `/v1/slots`, `/v1/slots/{id}`, `/v1/slots/{id}/drain`, `/v1/slots/{id}/proxy/*`, `/v1/slots/{id}/control/{action}`, `/v1/capacity`, and `/v1/metrics`.
+- Implemented by out-of-process compute executors such as `harness-supervisor` in `harness-sandbox`.
+
+### 4. Single `/console`, Embeddable Library (`pkg/server`), SDKs & OpenAPI 3.1
+
+- **Embedded Mantine v7 `/console` web UI** (English + Simplified Chinese): core pages (Nodes, Connections, Topology via `@antv/x6`, Relays, Policy Rules, Capabilities, Users, Account), conditional Compute pages (Instances, Hosts) driven by `GET /v1/console/modules`, and `/console/ext/<module>/*` extension hosting.
+- **Embeddable Go library (`pkg/server`)**: run standalone via `cmd/harness-control` or embed with additional in-process modules.
+- **Official SDKs & OpenAPI 3.1**: Go (`pkg/sdk/controlv1`, `pkg/sdk/meshv1`, `pkg/southbound/v1`), Node.js/TypeScript (`@harness-control/sdk`), Python (`harness-control-sdk`), `api/openapi/control-v1.yaml`, and `api/openapi/southbound-v1.yaml`.
+
+## Position in the Harness Matrix
 
 ```mermaid
 flowchart TB
@@ -36,18 +53,21 @@ flowchart TB
   CON["/console Web UI"]
   EDGE["Endpoints / CLI / Agents"]
 
-  subgraph L1["L1 Connectivity Base (Zero Business Semantics)"]
-    DN["devicenet<br/>Endpoint Connectivity SDK"]
-    HC["harness-control (this repo)<br/>Control Plane + Policy Base"]
+  subgraph Control["Master Control Program (this repo)"]
+    HC["harness-control<br/>Core Connectivity (5 tables) +<br/>Optional Compute Module +<br/>pkg/southbound/v1"]
+  end
+
+  subgraph Peer["Endpoint Connectivity"]
+    DN["devicenet<br/>LAN / WebRTC / DERP + E2E"]
     DERP["Tailscale derper<br/>DERP Relay + STUN"]
   end
 
-  subgraph L2["L2 Reference Interconnect"]
-    HM["harness-mesh"]
+  subgraph Mesh["L2 Reference Interconnect"]
+    HM["harness-mesh (@harness-mesh/*)<br/>Gatekeeper PEP + dsh domain"]
   end
 
-  subgraph L3["L3 Elastic Cloud-Host Example"]
-    HS["harness-sandbox"]
+  subgraph Exec["Execution Side Only"]
+    HS["harness-sandbox<br/>harness-supervisor (implements pkg/southbound/v1)<br/>+ runtime images + Compose/Helm"]
   end
 
   BIZ --> HC
@@ -58,61 +78,57 @@ flowchart TB
   DERP -.optional verify.-> HC
   HM --> HC
   HM --> DN
-  HS -->|embeds pkg/server or SDK| HC
-  HS --> HM
+  HS -->|implements pkg/southbound/v1| HC
+  HS -->|bundles packages| HM
 ```
 
 ## Relationships
 
 | Direction | Repository / Component | Contract |
 |---|---|---|
-| **Depends on** | *None in the Harness matrix* | Standalone L1 control plane (external infra only: PostgreSQL 16, optional Redis 7, optional Tailscale `derper`). |
-| **L1 Peer** | [`devicenet`](../devicenet) | DeviceNet wire protocol (`/v1/mesh/devicenet/*`, `/client/devicenet/*`, `/v1/signal/ws`) and DERP/ICE config payloads (`pkg/sdk/meshv1`). |
-| **Depended on by (L2)** | [`harness-mesh`](../harness-mesh) | Registers capability domains at runtime via `POST /v1/policy/capabilities`, requests Ed25519 offline tickets via `POST /v1/policy/ticket`, and manages nodes/auth via `@harness-control/sdk`. |
-| **Depended on by (L3)** | [`harness-sandbox`](../harness-sandbox) | Embeds `harness-control` via `pkg/server` (registering compute migrations, policy domain, routes, and console nav) or consumes `pkg/sdk/controlv1`. |
-| **Depended on by (Northbound)** | Upstream business platforms | Sync shadow users (`PUT /v1/users/external`), manage external policies (`source='external'`), query connection audits, and manage relays via Python/Node/Go SDKs. |
+| **Depends on** | *None in the Harness matrix* | Standalone master control program (external infra only: PostgreSQL 16, optional Redis 7, optional Tailscale `derper`). |
+| **Connectivity Peer** | [`devicenet`](../devicenet) | DeviceNet wire protocol (`/v1/mesh/devicenet/*`, `/client/devicenet/*`, `/v1/signal/ws`) and DERP/ICE payloads (`pkg/sdk/meshv1`). |
+| **Depended on by (L2)** | [`harness-mesh`](../harness-mesh) | Registers the `dsh` capability domain at runtime via `POST /v1/policy/capabilities`, requests Ed25519 offline tickets via `POST /v1/policy/ticket`, and manages nodes/auth via `@harness-control/sdk`. |
+| **Depended on by (Execution)** | [`harness-sandbox`](../harness-sandbox) | Imports `github.com/FusionSync/harness-control/pkg/southbound/v1` so `harness-supervisor` implements the southbound executor API driven by `harness-control`'s optional compute module (`HARNESS_MODULE_COMPUTE=true`). |
+| **Depended on by (Northbound)** | Upstream business platforms | Sync shadow users (`PUT /v1/users/external`), manage external policies (`source='external'`), query connection audits, manage relays, and optionally orchestrate compute instances via Python/Node/Go SDKs. |
 
 ## 5-Minute Quick Start
 
-### Option A: Single Binary (Zero External Dependencies, In-Memory SQLite)
+### Option A: Pure Connectivity Control Plane (Default, Zero External Dependencies)
 
 ```bash
 CGO_ENABLED=0 go build -o bin/harness-control ./cmd/harness-control
 ./bin/harness-control
 ```
 
-Open `http://127.0.0.1:8080/console/` to complete initial admin setup, add a DERP relay (`http://10.0.0.5/derp`), and generate a node pairing code.
+Open `http://127.0.0.1:8080/console/` to create the initial admin account, add a DERP relay (`http://10.0.0.5/derp`), and generate a node pairing code.
 
-### Option B: Docker Compose (PostgreSQL 16 + Redis 7 + `harness-control`)
+### Option B: Master Control with Optional Compute Module Enabled
+
+```bash
+HARNESS_MODULE_COMPUTE=true \
+HARNESS_COMPUTE_SUPERVISOR_TOKEN="dev-supervisor-secret" \
+  ./bin/harness-control
+```
+
+With `HARNESS_MODULE_COMPUTE=true`, `harness-control` migrates the `instances` table, enables `/v1/instances` and `/v1/hosts`, registers the `compute` policy domain, and reveals the **Instances** and **Hosts** pages in `/console`.
+
+### Option C: Docker Compose (PostgreSQL 16 + Redis 7 + `harness-control`)
 
 ```bash
 docker compose -f deploy/docker/docker-compose.yml up --build
 ```
 
-### Option C: Embed in Your Own Go Binary (`pkg/server`)
+### Option D: Embed Custom Modules (`pkg/server`)
 
-See [`examples/embedded-module/`](examples/embedded-module/main.go) for a complete, tested example that registers a custom domain (`notes`), isolated goose migrations, Gin routes, i18n catalog, and a `/console/ext/notes/` UI entry:
-
-```go
-cfg, _ := server.LoadConfig()
-srv, _ := server.New(ctx, cfg)
-defer srv.Close()
-
-_ = srv.RegisterModule(ctx, myModule)
-_ = srv.Run(ctx)
-```
-
-### Option D: Use the Official SDKs
-
-- **Node.js / TypeScript**: [`sdks/node/README.md`](sdks/node/README.md) (`@harness-control/sdk`)
-- **Python**: [`sdks/python/README.md`](sdks/python/README.md) (`harness-control-sdk`)
-- **Go**: [`pkg/sdk/README.md`](pkg/sdk/README.md) (`pkg/sdk/controlv1`, `pkg/sdk/meshv1`)
+See [`examples/embedded-module/`](examples/embedded-module/main.go) for a complete, tested example registering a custom module (`notes`) via `server.New` + `srv.RegisterModule`.
 
 ## Documentation Map
 
-- [`ARCHITECTURE.md`](ARCHITECTURE.md) — internal layering, invariants, extension contracts, and Mermaid sequence diagrams.
+- [`ARCHITECTURE.md`](ARCHITECTURE.md) — internal layering, invariants, compute & southbound flows, and Mermaid sequence diagrams.
 - [`AGENTS.md`](AGENTS.md) — mandatory engineering rules, forbidden concepts, verification commands, and commit hygiene.
-- [`api/openapi/control-v1.yaml`](api/openapi/control-v1.yaml) — OpenAPI 3.1.0 specification (parity-tested against live Gin routes).
-- [`docs/adr/`](docs/adr/README.md) — Architecture Decision Records.
+- [`api/openapi/control-v1.yaml`](api/openapi/control-v1.yaml) — Northbound OpenAPI 3.1.0 specification (parity-tested against live Gin routes).
+- [`api/openapi/southbound-v1.yaml`](api/openapi/southbound-v1.yaml) — Southbound Executor OpenAPI 3.1.0 specification (parity-tested against `pkg/southbound/v1`).
+- [`docs/adr/`](docs/adr/README.md) — Architecture Decision Records (including [ADR-0006](docs/adr/0006-single-master-control-optional-compute-and-southbound.md)).
 - [`docs/history/`](docs/history/README.md) — archived pre-split historical design notes.
 - Sibling repositories: [`harness/WORLD.md`](../harness/WORLD.md), [`devicenet`](../devicenet), [`harness-mesh`](../harness-mesh), [`harness-sandbox`](../harness-sandbox).
