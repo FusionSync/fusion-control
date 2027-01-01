@@ -2,7 +2,7 @@
 
 **The single master control program for the Fusion open-source matrix, built on a pure connectivity core with an optional compute module and a versioned southbound executor contract.**
 
-> For the overall vision, glossary, layer map, and design iron laws across all repositories, see [`WORLD.md`](../fusion/WORLD.md) (GitHub: [`https://github.com/FusionSync/fusion/blob/main/WORLD.md`](https://github.com/FusionSync/fusion/blob/main/WORLD.md)).
+> For the overall vision, glossary, layer map, and design iron laws across all repositories, see [`WORLD.md`](https://github.com/FusionSync/fusion/blob/main/WORLD.md).
 
 ## What This Repo Is Not (Boundaries First)
 
@@ -87,9 +87,9 @@ flowchart TB
 | Direction | Repository / Component | Contract |
 |---|---|---|
 | **Depends on** | *None in the Fusion matrix* | Standalone master control program (external infra only: PostgreSQL 16, optional Redis 7, optional Tailscale `derper`). |
-| **Connectivity Peer** | [`devicenet`](../devicenet) | DeviceNet wire protocol (`/v1/mesh/devicenet/*`, `/client/devicenet/*`, `/v1/signal/ws`) and DERP/ICE payloads (`pkg/sdk/meshv1`). |
-| **Depended on by (L2)** | [`L2 application plugins`](../fusion/RELATIONSHIPS.md) | Registers the `dsh` capability domain at runtime via `POST /v1/policy/capabilities`, requests Ed25519 offline tickets via `POST /v1/policy/ticket`, and manages nodes/auth via `@fusionsync/control-sdk`. |
-| **Depended on by (Execution)** | [`fusion-supervisor`](../fusion-supervisor) | Imports `github.com/FusionSync/fusion-control/pkg/southbound/v1` so `fusion-supervisor` implements the southbound executor API driven by `fusion-control`'s optional compute module (`FUSION_MODULE_COMPUTE=true`). |
+| **Connectivity Peer** | [`devicenet`](https://github.com/FusionSync/devicenet) | DeviceNet wire protocol (`/v1/mesh/devicenet/*`, `/client/devicenet/*`, `/v1/signal/ws`) and DERP/ICE payloads (`pkg/sdk/meshv1`). |
+| **Depended on by (L2)** | [`L2 application plugins`](https://github.com/FusionSync/fusion/blob/main/RELATIONSHIPS.md) | Registers the `dsh` capability domain at runtime via `POST /v1/policy/capabilities`, requests Ed25519 offline tickets via `POST /v1/policy/ticket`, and manages nodes/auth via `@fusionsync/control-sdk`. |
+| **Depended on by (Execution)** | [`fusion-supervisor`](https://github.com/FusionSync/fusion-supervisor) | Imports `github.com/FusionSync/fusion-control/pkg/southbound/v1` so `fusion-supervisor` implements the southbound executor API driven by `fusion-control`'s optional compute module (`FUSION_MODULE_COMPUTE=true`). |
 | **Depended on by (Northbound)** | Upstream business platforms | Sync shadow users (`PUT /v1/users/external`), manage external policies (`source='external'`), query connection audits, manage relays, and optionally orchestrate compute instances via Python/Node/Go SDKs. |
 
 ## 5-Minute Quick Start
@@ -131,4 +131,4 @@ See [`examples/embedded-module/`](examples/embedded-module/main.go) for a comple
 - [`api/openapi/southbound-v1.yaml`](api/openapi/southbound-v1.yaml) — Southbound Executor OpenAPI 3.1.0 specification (parity-tested against `pkg/southbound/v1`).
 - [`docs/adr/`](docs/adr/README.md) — Architecture Decision Records (including [ADR-0006](docs/adr/0006-single-master-control-optional-compute-and-southbound.md)).
 - [`docs/history/`](docs/history/README.md) — archived pre-split historical design notes.
-- Sibling repositories: [`fusion/WORLD.md`](../fusion/WORLD.md) ([GitHub](https://github.com/FusionSync/fusion/blob/main/WORLD.md)), [`devicenet`](../devicenet), [`fusion-supervisor`](../fusion-supervisor), and [`fusion/RELATIONSHIPS.md`](../fusion/RELATIONSHIPS.md).
+- Sibling repositories: [`fusion/WORLD.md`](https://github.com/FusionSync/fusion/blob/main/WORLD.md), [`devicenet`](https://github.com/FusionSync/devicenet), [`fusion-supervisor`](https://github.com/FusionSync/fusion-supervisor), and [`fusion/RELATIONSHIPS.md`](https://github.com/FusionSync/fusion/blob/main/RELATIONSHIPS.md).

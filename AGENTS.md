@@ -1,6 +1,6 @@
 # AGENTS.md — Contributor & AI Agent Rules for `fusion-control`
 
-> **Start here**: Read [`WORLD.md`](../fusion/WORLD.md) (GitHub: [`https://github.com/FusionSync/fusion/blob/main/WORLD.md`](https://github.com/FusionSync/fusion/blob/main/WORLD.md)) first for the Fusion matrix vision, glossary, layer map, and cross-repo design iron laws.
+> **Start here**: Read [`WORLD.md`](https://github.com/FusionSync/fusion/blob/main/WORLD.md) first for the Fusion matrix vision, glossary, layer map, and cross-repo design iron laws.
 
 ## 1. Repository Scope Boundary
 

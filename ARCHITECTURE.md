@@ -1,6 +1,6 @@
 # fusion-control Architecture
 
-> Umbrella vision, glossary, and cross-repo iron laws: [`WORLD.md`](../fusion/WORLD.md).
+> Umbrella vision, glossary, and cross-repo iron laws: [`WORLD.md`](https://github.com/FusionSync/fusion/blob/main/WORLD.md).
 
 ## 1. Internal Layering and Package Boundaries
 
@@ -222,8 +222,8 @@ sequenceDiagram
 ## 4. Relationships
 
 - **Depends on**: Nothing in the Fusion repository matrix. External runtime dependencies are PostgreSQL 16 (or SQLite for local dev/tests), optional Redis 7, and optional Tailscale `derper`.
-- **Connectivity Peer**: [`devicenet`](../devicenet) implements the endpoint side of `/v1/mesh/devicenet/*` and connects directly to `derper` relays listed in `relay_endpoints`.
+- **Connectivity Peer**: [`devicenet`](https://github.com/FusionSync/devicenet) implements the endpoint side of `/v1/mesh/devicenet/*` and connects directly to `derper` relays listed in `relay_endpoints`.
 - **Depended on by**:
-  - [`L2 application plugins`](../fusion/RELATIONSHIPS.md) (L2): consumes REST APIs via `@fusionsync/control-sdk`, registers the `dsh` capability domain dynamically via `POST /v1/policy/capabilities`, and verifies offline tickets from `POST /v1/policy/ticket`.
-  - [`fusion-supervisor`](../fusion-supervisor) (Execution): imports `github.com/FusionSync/fusion-control/pkg/southbound/v1` so `fusion-supervisor` implements the southbound executor API driven by `fusion-control`'s optional compute module (`FUSION_MODULE_COMPUTE=true`).
+  - [`L2 application plugins`](https://github.com/FusionSync/fusion/blob/main/RELATIONSHIPS.md) (L2): consumes REST APIs via `@fusionsync/control-sdk`, registers the `dsh` capability domain dynamically via `POST /v1/policy/capabilities`, and verifies offline tickets from `POST /v1/policy/ticket`.
+  - [`fusion-supervisor`](https://github.com/FusionSync/fusion-supervisor) (Execution): imports `github.com/FusionSync/fusion-control/pkg/southbound/v1` so `fusion-supervisor` implements the southbound executor API driven by `fusion-control`'s optional compute module (`FUSION_MODULE_COMPUTE=true`).
   - Upstream platforms: consume `@fusionsync/control-sdk`, `fusion-control-sdk`, or `pkg/sdk/controlv1`.
