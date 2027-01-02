@@ -6,7 +6,12 @@ import http from 'node:http';
 import net from 'node:net';
 import test from 'node:test';
 
-import { FusionControlClient, HMACWebhookVerifier, isFusionApiError } from '../dist/index.js';
+import {
+  FusionControlClient,
+  HMACWebhookVerifier,
+  SignalClient,
+  isFusionApiError,
+} from '../dist/index.js';
 
 function findFreePort() {
   return new Promise((resolve, reject) => {
@@ -304,7 +309,43 @@ test(
       assert.equal(ticket.claims.node_id, nodeId);
       assert.equal(ticket.claims.is_owner, true);
 
+      // P0-2 / P0-6 / P1: getPublicKey, meshToken, SignalClient live revocation, getExternal, summary
+      const pubKeyInfo = await client.policy.getPublicKey();
+      assert.equal(pubKeyInfo.algorithm, 'Ed25519');
+      assert.equal(pubKeyInfo.publicKey, ticket.publicKey);
+      assert.ok(pubKeyInfo.keyId);
+
+      const extFound = await client.users.getExternal('oidc', 'oidc-node-99');
+      assert.equal(extFound.id, extUser.id);
+
+      const connSum = await client.connections.summary();
+      assert.equal(connSum.totalCount >= 1, true);
+      assert.equal(connSum.relayCount >= 1, true);
+
+      const meshTok = await client.nodes.meshToken(nodeId);
+      assert.ok(meshTok.control_plane.token);
+      assert.ok(meshTok.control_plane.websocket_url);
+
+      // Live SignalClient test: connect over /v1/signal/ws and receive real policy.revoked event!
+      const signalClient = new SignalClient({
+        client,
+        terminalId: nodeId,
+        reconnect: false,
+      });
+      const revokedEvents = [];
+      signalClient.on('policy.revoked', (ev) => revokedEvents.push(ev));
+      await signalClient.connect();
+      assert.equal(signalClient.connected, true);
+
       assert.equal((await client.policies.delete(rule.id)).ok, true);
+
+      const sigDeadline = Date.now() + 4000;
+      while (Date.now() < sigDeadline && revokedEvents.length === 0) {
+        await new Promise((r) => setTimeout(r, 25));
+      }
+      assert.equal(revokedEvents.length >= 1, true, 'expected SignalClient to receive policy.revoked');
+      assert.equal(revokedEvents[0].node_id, nodeId);
+      signalClient.close();
 
       // 7. Console extension modules endpoint returns empty array on standalone binary
       const mods = await client.listConsoleModules();

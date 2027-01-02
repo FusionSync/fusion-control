@@ -81,12 +81,13 @@ type RelayService struct {
 
 // RegisterResponse is returned by /devicenet/register.
 type RegisterResponse struct {
-	NodeID        string         `json:"node_id,omitempty"`
-	ControlPlane  ControlPlane   `json:"control_plane"`
-	ICEServers    []ICEServer    `json:"ice_servers"`
-	RelayURLs     []string       `json:"relay_urls"`
-	RelayServices []RelayService `json:"relay_services"`
-	ConfigVersion int64          `json:"config_version"`
+	NodeID          string         `json:"node_id,omitempty"`
+	PolicyPublicKey string         `json:"policy_public_key,omitempty"`
+	ControlPlane    ControlPlane   `json:"control_plane"`
+	ICEServers      []ICEServer    `json:"ice_servers"`
+	RelayURLs       []string       `json:"relay_urls"`
+	RelayServices   []RelayService `json:"relay_services"`
+	ConfigVersion   int64          `json:"config_version"`
 }
 
 // EndpointsRequest updates observed endpoints (multiaddrs) and optional DERP key.

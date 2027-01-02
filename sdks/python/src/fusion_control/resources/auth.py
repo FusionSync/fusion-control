@@ -35,6 +35,8 @@ def _create_key_payload(
     expires_in_seconds: int | None,
     expires_at: datetime | str | None,
     user_id: str | None,
+    external_id: str | None = None,
+    auth_provider: str | None = None,
 ) -> dict[str, Any]:
     payload: dict[str, Any] = {"reusable": reusable}
     if label is not None:
@@ -47,6 +49,10 @@ def _create_key_payload(
         )
     if user_id is not None:
         payload["user_id"] = user_id
+    if external_id is not None:
+        payload["external_id"] = external_id
+    if auth_provider is not None:
+        payload["auth_provider"] = auth_provider
     return payload
 
 
@@ -201,13 +207,23 @@ class AuthResource(SyncResource):
         expires_in_seconds: int | None = None,
         expires_at: datetime | str | None = None,
         user_id: str | None = None,
+        external_id: str | None = None,
+        auth_provider: str | None = None,
         accept_language: str | None = None,
     ) -> PreAuthKey:
         """POST /v1/auth/keys — create a persistent hashed device pre-auth key."""
         data = self._client._request(
             "POST",
             "/v1/auth/keys",
-            json=_create_key_payload(label, reusable, expires_in_seconds, expires_at, user_id),
+            json=_create_key_payload(
+                label,
+                reusable,
+                expires_in_seconds,
+                expires_at,
+                user_id,
+                external_id=external_id,
+                auth_provider=auth_provider,
+            ),
             accept_language=accept_language,
         )
         return PreAuthKey.model_validate(data)
@@ -454,13 +470,23 @@ class AsyncAuthResource(AsyncResource):
         expires_in_seconds: int | None = None,
         expires_at: datetime | str | None = None,
         user_id: str | None = None,
+        external_id: str | None = None,
+        auth_provider: str | None = None,
         accept_language: str | None = None,
     ) -> PreAuthKey:
         """POST /v1/auth/keys — create a persistent hashed device pre-auth key."""
         data = await self._client._request(
             "POST",
             "/v1/auth/keys",
-            json=_create_key_payload(label, reusable, expires_in_seconds, expires_at, user_id),
+            json=_create_key_payload(
+                label,
+                reusable,
+                expires_in_seconds,
+                expires_at,
+                user_id,
+                external_id=external_id,
+                auth_provider=auth_provider,
+            ),
             accept_language=accept_language,
         )
         return PreAuthKey.model_validate(data)

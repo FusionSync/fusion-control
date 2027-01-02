@@ -104,9 +104,24 @@ type RegisterInput struct {
 
 // ListNodesFilter filters GET /v1/nodes.
 type ListNodesFilter struct {
-	Status  string // "active" | "archived" | "" (all)
-	IDs     []uuid.UUID
-	OwnerID *uuid.UUID
+	Status      string // "active" | "archived" | "" (all)
+	IDs         []uuid.UUID
+	OwnerID     *uuid.UUID
+	DeviceNetID string
+	TerminalID  string
+}
+
+// ConnectionSummary aggregates connection_records counts, direct/relay ratios, and average RTT.
+type ConnectionSummary struct {
+	TotalCount    int64   `json:"totalCount"`
+	ActiveCount   int64   `json:"activeCount"`
+	ClosedCount   int64   `json:"closedCount"`
+	RejectedCount int64   `json:"rejectedCount"`
+	DirectCount   int64   `json:"directCount"`
+	RelayCount    int64   `json:"relayCount"`
+	DirectRate    float64 `json:"directRate"`
+	RelayRate     float64 `json:"relayRate"`
+	AvgRTTMs      float64 `json:"avgRttMs"`
 }
 
 // ConnectionFilter filters GET /v1/connections.
@@ -429,12 +444,20 @@ func (s *Service) Register(ctx context.Context, p auth.Principal, in RegisterInp
 	if bootID == "" {
 		bootID = store.NewUUIDv7().String()
 	}
+	prevSt, prevOk, _ := s.presence.GetPresence(ctx, node.ID.String())
+	prevPresence := ""
+	if prevOk {
+		prevPresence = prevSt.Presence
+	}
 	_ = s.presence.SetPresence(ctx, node.ID.String(), lease.PresenceState{
 		Presence:   "online",
 		BootID:     bootID,
 		Endpoints:  append([]string(nil), in.Endpoints...),
 		LastSeenAt: s.clk.Now().UTC(),
 	}, 5*time.Minute)
+	if prevPresence != "online" {
+		s.notifyPresenceChange(ctx, node.ID, prevPresence, "online", bootID)
+	}
 
 	s.mu.Lock()
 	regHooks := append([]func(context.Context, OnRegisterEvent){}, s.onRegisterHooks...)
@@ -577,6 +600,10 @@ func (s *Service) Ready(ctx context.Context, p auth.Principal, identifier, bootI
 	if ok && st.BootID != "" && bootID != "" && st.BootID != bootID {
 		return store.Node{}, ErrStaleBoot
 	}
+	prevPresence := ""
+	if ok {
+		prevPresence = st.Presence
+	}
 	if len(derpPublicKey) > 0 && strings.TrimSpace(derpPublicKey[0]) != "" {
 		normDERP, nerr := NormalizeDERPPublicKey(derpPublicKey[0])
 		if nerr != nil {
@@ -598,6 +625,9 @@ func (s *Service) Ready(ctx context.Context, p auth.Principal, identifier, bootI
 	st.LastSeenAt = s.clk.Now().UTC()
 	if err := s.presence.SetPresence(ctx, node.ID.String(), st, 5*time.Minute); err != nil {
 		return store.Node{}, err
+	}
+	if prevPresence != "online" {
+		s.notifyPresenceChange(ctx, node.ID, prevPresence, "online", st.BootID)
 	}
 
 	ev := ReadyEvent{
@@ -647,14 +677,81 @@ func (s *Service) SetPresence(ctx context.Context, nodeID uuid.UUID, presence, b
 		return err
 	}
 	if prevPresence != presence {
-		s.mu.Lock()
-		hooks := append([]func(context.Context, uuid.UUID, string, string, string){}, s.onPresenceHooks...)
-		s.mu.Unlock()
-		for _, fn := range hooks {
-			fn(ctx, nodeID, prevPresence, presence, st.BootID)
-		}
+		s.notifyPresenceChange(ctx, nodeID, prevPresence, presence, st.BootID)
 	}
 	return nil
+}
+
+func (s *Service) notifyPresenceChange(ctx context.Context, nodeID uuid.UUID, prevPresence, nextPresence, bootID string) {
+	s.mu.Lock()
+	hooks := append([]func(context.Context, uuid.UUID, string, string, string){}, s.onPresenceHooks...)
+	s.mu.Unlock()
+	for _, fn := range hooks {
+		fn(ctx, nodeID, prevPresence, nextPresence, bootID)
+	}
+}
+
+// VerifyWSConnection validates during /v1/signal/ws upgrade that both the target node
+// (status == 'active') and its owning user (status == 'active') are active.
+func (s *Service) VerifyWSConnection(ctx context.Context, nodeID, ownerID uuid.UUID) error {
+	var n store.Node
+	if err := s.db.WithContext(ctx).First(&n, "id = ?", nodeID).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return ErrNodeNotFound
+		}
+		return err
+	}
+	if n.Status != store.NodeStatusActive {
+		return ErrNodeArchived
+	}
+	if ownerID != uuid.Nil && n.OwnerID != ownerID {
+		return ErrForbidden
+	}
+	var u store.User
+	if err := s.db.WithContext(ctx).First(&u, "id = ?", n.OwnerID).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return auth.ErrUserNotFound
+		}
+		return err
+	}
+	if u.Status != store.UserStatusActive {
+		return auth.ErrUserDisabled
+	}
+	return nil
+}
+
+// DisconnectUserNodes immediately severs all active /v1/signal/ws connections for every
+// node owned by userID (including Redis Pub/Sub cross-replica fan-out) and marks them offline.
+func (s *Service) DisconnectUserNodes(ctx context.Context, userID uuid.UUID, closeCode int) int {
+	if userID == uuid.Nil {
+		return 0
+	}
+	if closeCode <= 0 {
+		closeCode = websocket.ClosePolicyViolation
+	}
+	var nodes []store.Node
+	if err := s.db.WithContext(ctx).Select("id").Where("owner_id = ?", userID).Find(&nodes).Error; err != nil {
+		return 0
+	}
+	total := 0
+	for _, n := range nodes {
+		if s.hub != nil {
+			total += s.hub.Disconnect(n.ID, closeCode)
+		}
+		_ = s.SetPresence(ctx, n.ID, "offline", "")
+	}
+	return total
+}
+
+// NodeStatusCounts returns total node counts partitioned by status (for /metrics).
+func (s *Service) NodeStatusCounts(ctx context.Context) (active, archived int64, err error) {
+	if err = s.db.WithContext(ctx).Model(&store.Node{}).Where("status = ?", store.NodeStatusActive).Count(&active).Error; err != nil {
+		return 0, 0, err
+	}
+	if err = s.db.WithContext(ctx).Model(&store.Node{}).Where("status = ?", store.NodeStatusArchived).Count(&archived).Error; err != nil {
+		return 0, 0, err
+	}
+	return active, archived, nil
 }
 
 // GetPresence retrieves a node's live presence state.
@@ -703,13 +800,23 @@ func (s *Service) ListNodes(ctx context.Context, p auth.Principal, f ListNodesFi
 	if f.OwnerID != nil {
 		tx = tx.Where("owner_id = ?", *f.OwnerID)
 	}
+	if dn := strings.TrimSpace(f.DeviceNetID); dn != "" {
+		tx = tx.Where("device_net_id = ?", dn)
+	}
 	var rows []store.Node
 	if err := tx.Order("created_at DESC").Find(&rows).Error; err != nil {
 		return nil, err
 	}
 
+	termFilter := strings.TrimSpace(f.TerminalID)
 	var out []NodeView
 	for _, n := range rows {
+		if termFilter != "" {
+			tid, _ := n.ExtraMap()["terminal_id"].(string)
+			if tid != termFilter {
+				continue
+			}
+		}
 		if !p.IsAdmin() && n.OwnerID != p.UserID {
 			if n.Status != store.NodeStatusActive {
 				continue
@@ -1230,6 +1337,63 @@ func (s *Service) ListConnections(ctx context.Context, p auth.Principal, f Conne
 		rows = []store.ConnectionRecord{}
 	}
 	return rows, total, nil
+}
+
+// SummarizeConnections computes aggregate connection metrics over connection_records.
+func (s *Service) SummarizeConnections(ctx context.Context, p auth.Principal, f ConnectionFilter) (ConnectionSummary, error) {
+	tx := s.db.WithContext(ctx).Model(&store.ConnectionRecord{})
+	if !p.IsAdmin() {
+		tx = tx.Where("src_owner_id = ? OR dst_owner_id = ?", p.UserID, p.UserID)
+	}
+	if f.NodeID != nil && *f.NodeID != uuid.Nil {
+		tx = tx.Where("src_node_id = ? OR dst_node_id = ?", *f.NodeID, *f.NodeID)
+	}
+	if f.From != nil {
+		tx = tx.Where("started_at >= ?", f.From.UTC())
+	}
+	if f.To != nil {
+		tx = tx.Where("started_at <= ?", f.To.UTC())
+	}
+
+	var rows []store.ConnectionRecord
+	if err := tx.Select("status, path_kind, rtt_ms").Find(&rows).Error; err != nil {
+		return ConnectionSummary{}, err
+	}
+
+	var (
+		sum      ConnectionSummary
+		rttTotal int64
+		rttCount int64
+	)
+	for _, r := range rows {
+		sum.TotalCount++
+		switch r.Status {
+		case store.ConnStatusActive:
+			sum.ActiveCount++
+		case store.ConnStatusClosed:
+			sum.ClosedCount++
+		case store.ConnStatusRejected:
+			sum.RejectedCount++
+		}
+		switch r.PathKind {
+		case store.PathKindLAN, store.PathKindP2P:
+			sum.DirectCount++
+		case store.PathKindDERP, store.PathKindTURN, store.PathKindRelay:
+			sum.RelayCount++
+		}
+		if r.RTTMs != nil {
+			rttTotal += int64(*r.RTTMs)
+			rttCount++
+		}
+	}
+	if sum.TotalCount > 0 {
+		sum.DirectRate = float64(sum.DirectCount) / float64(sum.TotalCount)
+		sum.RelayRate = float64(sum.RelayCount) / float64(sum.TotalCount)
+	}
+	if rttCount > 0 {
+		sum.AvgRTTMs = float64(rttTotal) / float64(rttCount)
+	}
+	return sum, nil
 }
 
 func terminalAlias(n store.Node) string {

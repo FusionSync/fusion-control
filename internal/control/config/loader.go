@@ -148,6 +148,9 @@ func LoadFrom(lookup func(string) (string, bool)) (Config, error) {
 	if v, ok := lookup("FUSION_CONTROL_JWT_SECRET"); ok && strings.TrimSpace(v) != "" {
 		cfg.Auth.JWTSecret = strings.TrimSpace(v)
 	}
+	if v, ok := lookup("FUSION_CONTROL_TICKET_KEY_FILE"); ok && strings.TrimSpace(v) != "" {
+		cfg.Auth.TicketKeyFile = strings.TrimSpace(v)
+	}
 	if v, ok := lookup("FUSION_ACCESS_TOKEN_TTL"); ok && strings.TrimSpace(v) != "" {
 		d, err := time.ParseDuration(strings.TrimSpace(v))
 		if err != nil {

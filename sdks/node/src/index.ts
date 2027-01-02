@@ -8,6 +8,17 @@ export { PoliciesResource } from './resources/policies.js';
 export { RelaysResource } from './resources/relays.js';
 export { UsersResource } from './resources/users.js';
 export { WebhooksResource } from './resources/webhooks.js';
+export { SignalClient } from './signal.js';
+export type {
+  NodeAccessChangedEvent,
+  PolicyRevokedEvent,
+  SignalClientEventMap,
+  SignalClientOptions,
+  SignalClientTokenSource,
+  SignalEnvelope,
+  WebSocketConstructorLike,
+  WebSocketLike,
+} from './signal.js';
 export {
   HMACWebhookVerifier,
   WEBHOOK_EVENT_TYPES,
@@ -23,6 +34,8 @@ export type {
   ConnectionListResponse,
   ConnectionRecord,
   ConnectionStatus,
+  ConnectionSummary,
+  ConnectionSummaryFilter,
   ConsoleModuleNav,
   CreateInstanceRequest,
   CreatePolicyRequest,
@@ -57,12 +70,14 @@ export type {
   ListUsersFilter,
   LoginRequest,
   LogoutRequest,
+  MeshControlPlane,
   MeshDevice,
   MeshEndpointsRequest,
   MeshGrantedPolicySummary,
   MeshReadyRequest,
   MeshRegisterRequest,
   MeshRegisterResponse,
+  MeshTokenResponse,
   Node,
   NodeStatus,
   OkResponse,
@@ -74,6 +89,7 @@ export type {
   PolicyConditions,
   PolicyDomainCapabilities,
   PolicyEffect,
+  PolicyPublicKey,
   PolicyResourceType,
   PolicyRule,
   PolicySource,
@@ -89,6 +105,7 @@ export type {
   RelayAuthConfig,
   RelayEndpoint,
   RelayKind,
+  RelayProbeResult,
   ReportConnectionRequest,
   RequestOptions,
   ResetPasswordRequest,

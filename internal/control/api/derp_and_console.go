@@ -51,9 +51,19 @@ func (s *Server) handleDERPVerify(c *gin.Context) {
 
 	allow, err := s.deps.Mesh.VerifyDERPClient(c.Request.Context(), req.NodePublic, s.deps.DERPVerifyMode)
 	if err != nil {
+		if s.metrics != nil {
+			s.metrics.derpVerifyError.Add(1)
+		}
 		// Fail-closed on internal storage errors.
 		c.JSON(http.StatusInternalServerError, controlv1.DERPVerifyResponse{Allow: false})
 		return
+	}
+	if s.metrics != nil {
+		if allow {
+			s.metrics.derpVerifyAllow.Add(1)
+		} else {
+			s.metrics.derpVerifyDeny.Add(1)
+		}
 	}
 	c.JSON(http.StatusOK, controlv1.DERPVerifyResponse{Allow: allow})
 }

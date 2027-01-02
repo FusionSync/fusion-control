@@ -14,6 +14,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"github.com/gorilla/websocket"
 
 	"github.com/FusionSync/fusion-control/internal/control/api"
 	"github.com/FusionSync/fusion-control/internal/control/auth"
@@ -192,12 +193,16 @@ func New(ctx context.Context, cfg Config, opts ...Option) (*Server, error) {
 	}
 
 	// 5. Pure domain-agnostic Policy Engine + Capability Registry + Ed25519 Ticket Signer + i18n Catalog.
-	ticketSigner, err := policy.NewTicketSigner(nil, nil, clk)
+	ticketSigner, err := policy.LoadOrCreateTicketSigner(icfg.Auth.TicketKeyFile, clk)
 	if err != nil {
 		cleanupStores(db, redisMgr)
 		return nil, fmt.Errorf("server: init policy ticket signer: %w", err)
 	}
 	policyEngine := policy.NewEngine(db.GORM, policy.NewRegistry(), ticketSigner, clk)
+	if err := policyEngine.LoadCapabilities(ctx); err != nil {
+		cleanupStores(db, redisMgr)
+		return nil, fmt.Errorf("server: load persisted policy capabilities: %w", err)
+	}
 	i18nCatalog := ctli18n.NewCatalog()
 
 	// 6. gorilla/websocket Signaling Hub (with optional Redis Pub/Sub cross-replica fan-out).
@@ -220,13 +225,27 @@ func New(ctx context.Context, cfg Config, opts ...Option) (*Server, error) {
 	// 7. Core L1 Mesh & Tunnel modules register their own capability catalogs & DomainHandlers.
 	meshSvc := mesh.NewService(db.GORM, presenceStore, policyEngine, sigHub, clk)
 	if err := meshSvc.RegisterPolicy(policyEngine); err != nil {
+		sigHub.Close()
 		cleanupStores(db, redisMgr)
 		return nil, fmt.Errorf("server: register mesh policy module: %w", err)
 	}
 	if err := policy.RegisterTunnelDomain(policyEngine); err != nil {
+		sigHub.Close()
 		cleanupStores(db, redisMgr)
 		return nil, fmt.Errorf("server: register tunnel policy module: %w", err)
 	}
+
+	// Wire real-time user-disable enforcement & WS upgrade/presence hooks.
+	authSvc.OnUserDisabled(func(dctx context.Context, userID uuid.UUID) {
+		meshSvc.DisconnectUserNodes(dctx, userID, websocket.ClosePolicyViolation)
+	})
+	sigHub.SetVerifier(meshSvc.VerifyWSConnection)
+	sigHub.OnConnect(func(nodeID uuid.UUID) {
+		_ = meshSvc.SetPresence(context.Background(), nodeID, "online", "")
+	})
+	sigHub.OnDisconnect(func(nodeID uuid.UUID) {
+		_ = meshSvc.SetPresence(context.Background(), nodeID, "offline", "")
+	})
 
 	// 8. Signed Async Webhook Dispatcher + optional static env bootstrap + lifecycle hooks.
 	webhookSvc, err := webhook.NewService(webhook.Config{
@@ -612,15 +631,6 @@ func wireWebhookHooks(meshSvc *mesh.Service, policyEngine *policy.Engine, webhoo
 				"status":            ev.Node.Status,
 				"allowRemoteAccess": ev.Node.AllowRemoteAccess,
 				"capabilities":      ev.Node.CapabilityList(),
-			})
-		})
-		meshSvc.OnReady(func(ctx context.Context, ev mesh.ReadyEvent) {
-			webhookSvc.Emit(ctx, controlv1.EventNodeOnline, ev.NodeID.String(), map[string]any{
-				"nodeId":   ev.NodeID.String(),
-				"ownerId":  ev.OwnerID.String(),
-				"bootId":   ev.BootID,
-				"terminal": ev.Terminal,
-				"presence": "online",
 			})
 		})
 		meshSvc.OnPresenceChange(func(ctx context.Context, nodeID uuid.UUID, prevPresence, nextPresence, bootID string) {

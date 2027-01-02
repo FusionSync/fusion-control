@@ -37,6 +37,12 @@ export interface RegisterTunnelHandlersOptions {
   readonly resolver?: DnsResolver;
   /** Opt-in override allowing hard-blocked metadata/link-local ranges (default: `false`). */
   readonly allowDangerousRanges?: boolean;
+  /**
+   * Optional opt-in default CIDRs for node owner tickets when no explicit `allowed_cidrs`
+   * condition is present. Strictly defaults to loopback (`127.0.0.1/32, ::1/128`) unless set.
+   * Never applies to non-owner tickets.
+   */
+  readonly ownerDefaultCidrs?: readonly string[];
   /** Optional server-level CIDR ceiling applied on top of ticket conditions. */
   readonly serverAllowedCidrs?: readonly string[];
   /** Optional server-level port ceiling applied on top of ticket conditions. */
@@ -98,6 +104,7 @@ export function registerTunnelHandlers(
           guard,
           resolver: options.resolver,
           allowDangerousRanges: options.allowDangerousRanges,
+          ownerDefaultCidrs: options.ownerDefaultCidrs,
           serverAllowedCidrs: options.serverAllowedCidrs,
           serverAllowedPorts: options.serverAllowedPorts,
           handshakeTimeoutMs: options.handshakeTimeoutMs,
@@ -125,6 +132,7 @@ export function registerTunnelHandlers(
           guard,
           resolver: options.resolver,
           allowDangerousRanges: options.allowDangerousRanges,
+          ownerDefaultCidrs: options.ownerDefaultCidrs,
           serverAllowedCidrs: options.serverAllowedCidrs,
           serverAllowedPorts: options.serverAllowedPorts,
           handshakeTimeoutMs: options.handshakeTimeoutMs,

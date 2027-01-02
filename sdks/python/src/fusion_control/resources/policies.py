@@ -11,6 +11,7 @@ from fusion_control.models import (
     OkResponse,
     PolicyCapability,
     PolicyEffect,
+    PolicyPublicKey,
     PolicyResourceType,
     PolicyRule,
     PolicySource,
@@ -30,8 +31,8 @@ from fusion_control.resources._base import (
 
 def _create_policy_payload(
     domain: str,
-    subject_type: PolicySubjectType,
-    subject_id: str,
+    subject_type: PolicySubjectType | None,
+    subject_id: str | None,
     resource_type: PolicyResourceType,
     resource_id: str,
     action: str,
@@ -40,16 +41,24 @@ def _create_policy_payload(
     conditions: dict[str, Any] | None,
     expires_at: datetime | str | None,
     extra: dict[str, Any] | None,
+    subject_external_id: str | None = None,
+    auth_provider: str | None = None,
 ) -> dict[str, Any]:
     payload: dict[str, Any] = {
         "domain": domain,
-        "subjectType": subject_type,
-        "subjectId": subject_id,
         "resourceType": resource_type,
         "resourceId": resource_id,
         "action": action,
         "effect": effect,
     }
+    if subject_type is not None:
+        payload["subjectType"] = subject_type
+    if subject_id is not None:
+        payload["subjectId"] = subject_id
+    if subject_external_id is not None:
+        payload["subjectExternalId"] = subject_external_id
+    if auth_provider is not None:
+        payload["authProvider"] = auth_provider
     if source is not None:
         payload["source"] = source
     if conditions is not None:
@@ -140,6 +149,8 @@ class PoliciesResource(SyncResource):
         domain: str | None = None,
         source: PolicySource | None = None,
         subject_id: str | None = None,
+        subject_external_id: str | None = None,
+        auth_provider: str | None = None,
         resource_type: PolicyResourceType | None = None,
         resource_id: str | None = None,
         accept_language: str | None = None,
@@ -153,6 +164,8 @@ class PoliciesResource(SyncResource):
                     "domain": domain,
                     "source": source,
                     "subject_id": subject_id,
+                    "subject_external_id": subject_external_id,
+                    "auth_provider": auth_provider,
                     "resource_type": resource_type,
                     "resource_id": resource_id,
                 }
@@ -165,8 +178,10 @@ class PoliciesResource(SyncResource):
         self,
         *,
         domain: str,
-        subject_type: PolicySubjectType,
-        subject_id: str,
+        subject_type: PolicySubjectType | None = None,
+        subject_id: str | None = None,
+        subject_external_id: str | None = None,
+        auth_provider: str | None = None,
         resource_type: PolicyResourceType,
         resource_id: str,
         action: str,
@@ -193,6 +208,8 @@ class PoliciesResource(SyncResource):
                 conditions,
                 expires_at,
                 extra,
+                subject_external_id=subject_external_id,
+                auth_provider=auth_provider,
             ),
             accept_language=accept_language,
         )
@@ -278,6 +295,15 @@ class PoliciesResource(SyncResource):
         )
         return DomainCapabilities.model_validate(data)
 
+    def get_public_key(self, *, accept_language: str | None = None) -> PolicyPublicKey:
+        """GET /v1/policy/public-key — fetch the Ed25519 ticket verification public key."""
+        data = self._client._request(
+            "GET",
+            "/v1/policy/public-key",
+            accept_language=accept_language,
+        )
+        return PolicyPublicKey.model_validate(data)
+
     def issue_ticket(
         self,
         node_id: str,
@@ -306,6 +332,8 @@ class AsyncPoliciesResource(AsyncResource):
         domain: str | None = None,
         source: PolicySource | None = None,
         subject_id: str | None = None,
+        subject_external_id: str | None = None,
+        auth_provider: str | None = None,
         resource_type: PolicyResourceType | None = None,
         resource_id: str | None = None,
         accept_language: str | None = None,
@@ -319,6 +347,8 @@ class AsyncPoliciesResource(AsyncResource):
                     "domain": domain,
                     "source": source,
                     "subject_id": subject_id,
+                    "subject_external_id": subject_external_id,
+                    "auth_provider": auth_provider,
                     "resource_type": resource_type,
                     "resource_id": resource_id,
                 }
@@ -331,8 +361,10 @@ class AsyncPoliciesResource(AsyncResource):
         self,
         *,
         domain: str,
-        subject_type: PolicySubjectType,
-        subject_id: str,
+        subject_type: PolicySubjectType | None = None,
+        subject_id: str | None = None,
+        subject_external_id: str | None = None,
+        auth_provider: str | None = None,
         resource_type: PolicyResourceType,
         resource_id: str,
         action: str,
@@ -359,6 +391,8 @@ class AsyncPoliciesResource(AsyncResource):
                 conditions,
                 expires_at,
                 extra,
+                subject_external_id=subject_external_id,
+                auth_provider=auth_provider,
             ),
             accept_language=accept_language,
         )
@@ -438,6 +472,15 @@ class AsyncPoliciesResource(AsyncResource):
             accept_language=accept_language,
         )
         return DomainCapabilities.model_validate(data)
+
+    async def get_public_key(self, *, accept_language: str | None = None) -> PolicyPublicKey:
+        """GET /v1/policy/public-key — fetch the Ed25519 ticket verification public key."""
+        data = await self._client._request(
+            "GET",
+            "/v1/policy/public-key",
+            accept_language=accept_language,
+        )
+        return PolicyPublicKey.model_validate(data)
 
     async def issue_ticket(
         self,

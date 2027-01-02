@@ -6,7 +6,9 @@ import {
   Code,
   Group,
   Loader,
+  Paper,
   SegmentedControl,
+  SimpleGrid,
   Stack,
   Table,
   Text,
@@ -16,7 +18,7 @@ import { notifications } from '@mantine/notifications';
 import { ArrowRight, RefreshCw } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { api } from '../api';
-import type { ConnectionRecordView, NodeView } from '../types';
+import type { ConnectionRecordView, ConnectionSummaryView, NodeView } from '../types';
 import { formatDateTime, getErrorMessage, shortId } from '../utils/format';
 
 function pathBadgeColor(kind: string): string {
@@ -49,19 +51,22 @@ export function ConnectionsPage() {
   const [connStatus, setConnStatus] = useState<string>('all');
   const [loading, setLoading] = useState(true);
   const [connections, setConnections] = useState<ConnectionRecordView[]>([]);
+  const [summary, setSummary] = useState<ConnectionSummaryView | null>(null);
   const [nodes, setNodes] = useState<NodeView[]>([]);
 
   const loadData = useCallback(async () => {
     setLoading(true);
     try {
-      const [connRes, nodesRes] = await Promise.all([
+      const [connRes, sumRes, nodesRes] = await Promise.all([
         api.listConnections({
           status: connStatus === 'all' ? undefined : connStatus,
           limit: 200,
         }),
+        api.getConnectionsSummary(),
         api.listNodes(),
       ]);
       setConnections(connRes.connections);
+      setSummary(sumRes);
       setNodes(nodesRes);
     } catch (err) {
       notifications.show({
@@ -94,6 +99,59 @@ export function ConnectionsPage() {
 
   return (
     <Stack gap="md">
+      {summary && (
+        <SimpleGrid cols={{ base: 2, sm: 4 }} spacing="sm">
+          <Paper withBorder p="sm" radius="sm">
+            <Text size="xs" c="#64748b">
+              {t('connections.summaryTotal')}
+            </Text>
+            <Text size="lg" fw={700} c="#0f172a">
+              {summary.totalCount}
+            </Text>
+            <Text size="11px" c="#64748b">
+              {t('connections.summaryStatusBreakdown', {
+                active: summary.activeCount,
+                closed: summary.closedCount,
+                rejected: summary.rejectedCount,
+              })}
+            </Text>
+          </Paper>
+          <Paper withBorder p="sm" radius="sm">
+            <Text size="xs" c="#64748b">
+              {t('connections.summaryDirectRate')}
+            </Text>
+            <Text size="lg" fw={700} c="#0d9488">
+              {`${(summary.directRate * 100).toFixed(1)}%`}
+            </Text>
+            <Text size="11px" c="#64748b">
+              {t('connections.summaryDirectCount', { count: summary.directCount })}
+            </Text>
+          </Paper>
+          <Paper withBorder p="sm" radius="sm">
+            <Text size="xs" c="#64748b">
+              {t('connections.summaryRelayRate')}
+            </Text>
+            <Text size="lg" fw={700} c="#7c3aed">
+              {`${(summary.relayRate * 100).toFixed(1)}%`}
+            </Text>
+            <Text size="11px" c="#64748b">
+              {t('connections.summaryRelayCount', { count: summary.relayCount })}
+            </Text>
+          </Paper>
+          <Paper withBorder p="sm" radius="sm">
+            <Text size="xs" c="#64748b">
+              {t('connections.summaryAvgRtt')}
+            </Text>
+            <Text size="lg" fw={700} c="#0f172a">
+              {summary.avgRttMs > 0 ? `${summary.avgRttMs.toFixed(1)} ms` : '-'}
+            </Text>
+            <Text size="11px" c="#64748b">
+              {t('connections.summaryAvgRttHint')}
+            </Text>
+          </Paper>
+        </SimpleGrid>
+      )}
+
       <Group justify="space-between" align="center">
         <Title order={3} c="#0f172a">
           {t('connections.title')}
@@ -107,6 +165,59 @@ export function ConnectionsPage() {
           {t('common.refresh')}
         </Button>
       </Group>
+
+      {summary && (
+        <SimpleGrid cols={{ base: 2, sm: 4 }} spacing="sm">
+          <Paper withBorder p="sm" radius="sm">
+            <Text size="xs" c="#64748b">
+              {t('connections.summaryTotal')}
+            </Text>
+            <Text size="lg" fw={700} c="#0f172a">
+              {summary.totalCount}
+            </Text>
+            <Text size="11px" c="#64748b">
+              {t('connections.summaryStatusBreakdown', {
+                active: summary.activeCount,
+                closed: summary.closedCount,
+                rejected: summary.rejectedCount,
+              })}
+            </Text>
+          </Paper>
+          <Paper withBorder p="sm" radius="sm">
+            <Text size="xs" c="#64748b">
+              {t('connections.summaryDirectRate')}
+            </Text>
+            <Text size="lg" fw={700} c="#0d9488">
+              {`${(summary.directRate * 100).toFixed(1)}%`}
+            </Text>
+            <Text size="11px" c="#64748b">
+              {t('connections.summaryDirectCount', { count: summary.directCount })}
+            </Text>
+          </Paper>
+          <Paper withBorder p="sm" radius="sm">
+            <Text size="xs" c="#64748b">
+              {t('connections.summaryRelayRate')}
+            </Text>
+            <Text size="lg" fw={700} c="#7c3aed">
+              {`${(summary.relayRate * 100).toFixed(1)}%`}
+            </Text>
+            <Text size="11px" c="#64748b">
+              {t('connections.summaryRelayCount', { count: summary.relayCount })}
+            </Text>
+          </Paper>
+          <Paper withBorder p="sm" radius="sm">
+            <Text size="xs" c="#64748b">
+              {t('connections.summaryAvgRtt')}
+            </Text>
+            <Text size="lg" fw={700} c="#0f172a">
+              {summary.avgRttMs > 0 ? `${summary.avgRttMs.toFixed(1)} ms` : '-'}
+            </Text>
+            <Text size="11px" c="#64748b">
+              {t('connections.summaryAvgRttHint')}
+            </Text>
+          </Paper>
+        </SimpleGrid>
+      )}
 
       <Group justify="space-between" align="center">
         <SegmentedControl

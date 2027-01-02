@@ -33,11 +33,22 @@ type Envelope struct {
 	CreatedAt    time.Time       `json:"createdAt"`
 }
 
+const (
+	redisActionPublish      = "publish"
+	redisActionBroadcastAll = "broadcast_all"
+	redisActionDisconnect   = "disconnect"
+)
+
 type redisSignalMessage struct {
-	OriginID string    `json:"originId"`
-	NodeID   uuid.UUID `json:"nodeId"`
-	Envelope Envelope  `json:"envelope"`
+	OriginID  string    `json:"originId"`
+	Action    string    `json:"action,omitempty"`
+	NodeID    uuid.UUID `json:"nodeId,omitempty"`
+	CloseCode int       `json:"closeCode,omitempty"`
+	Envelope  Envelope  `json:"envelope,omitempty"`
 }
+
+// ConnectionVerifier validates that a node and its owning user are active during WS upgrade.
+type ConnectionVerifier func(ctx context.Context, nodeID, ownerID uuid.UUID) error
 
 type channelClaims struct {
 	NodeID  string `json:"nid"`
@@ -88,13 +99,62 @@ type Hub struct {
 	clk         clock.Clock
 	originID    string
 
-	mu          sync.RWMutex
-	nextID      uint64
-	subs        map[uuid.UUID]map[uint64]*wsClient
-	redisClient *redis.Client
-	redisChan   string
-	redisCancel context.CancelFunc
-	redisWG     sync.WaitGroup
+	mu                sync.RWMutex
+	nextID            uint64
+	subs              map[uuid.UUID]map[uint64]*wsClient
+	verifier          ConnectionVerifier
+	onConnectHooks    []func(nodeID uuid.UUID)
+	onDisconnectHooks []func(nodeID uuid.UUID)
+	redisClient       *redis.Client
+	redisChan         string
+	redisCancel       context.CancelFunc
+	redisWG           sync.WaitGroup
+}
+
+// SetVerifier configures an optional callback invoked during WS upgrade to confirm
+// that both the target node and its owning user are active.
+func (h *Hub) SetVerifier(fn ConnectionVerifier) {
+	h.mu.Lock()
+	h.verifier = fn
+	h.mu.Unlock()
+}
+
+// OnConnect registers a callback fired when a node transitions from 0 to 1 active WS connection.
+func (h *Hub) OnConnect(fn func(nodeID uuid.UUID)) {
+	if fn == nil {
+		return
+	}
+	h.mu.Lock()
+	h.onConnectHooks = append(h.onConnectHooks, fn)
+	h.mu.Unlock()
+}
+
+// OnDisconnect registers a callback fired when a node's last active WS connection closes (1 to 0).
+func (h *Hub) OnDisconnect(fn func(nodeID uuid.UUID)) {
+	if fn == nil {
+		return
+	}
+	h.mu.Lock()
+	h.onDisconnectHooks = append(h.onDisconnectHooks, fn)
+	h.mu.Unlock()
+}
+
+func (h *Hub) notifyConnect(nodeID uuid.UUID) {
+	h.mu.RLock()
+	hooks := append([]func(uuid.UUID){}, h.onConnectHooks...)
+	h.mu.RUnlock()
+	for _, fn := range hooks {
+		fn(nodeID)
+	}
+}
+
+func (h *Hub) notifyDisconnect(nodeID uuid.UUID) {
+	h.mu.RLock()
+	hooks := append([]func(uuid.UUID){}, h.onDisconnectHooks...)
+	h.mu.RUnlock()
+	for _, fn := range hooks {
+		fn(nodeID)
+	}
 }
 
 // NewHub constructs a gorilla/websocket signaling Hub.
@@ -173,10 +233,25 @@ func (h *Hub) AttachRedis(ctx context.Context, client *redis.Client, keyPrefix s
 				if err := json.Unmarshal([]byte(msg.Payload), &wire); err != nil {
 					continue
 				}
-				if wire.OriginID == h.originID || wire.NodeID == uuid.Nil {
+				if wire.OriginID == h.originID {
 					continue
 				}
-				_ = h.publishLocal(wire.NodeID, wire.Envelope)
+				switch wire.Action {
+				case redisActionBroadcastAll:
+					_ = h.broadcastAllLocal(wire.Envelope)
+				case redisActionDisconnect:
+					if wire.NodeID != uuid.Nil {
+						code := wire.CloseCode
+						if code <= 0 {
+							code = websocket.ClosePolicyViolation
+						}
+						h.disconnectLocal(wire.NodeID, code)
+					}
+				default:
+					if wire.NodeID != uuid.Nil {
+						_ = h.publishLocal(wire.NodeID, wire.Envelope)
+					}
+				}
 			}
 		}
 	}()
@@ -270,12 +345,53 @@ func (h *Hub) Publish(ctx context.Context, nodeID uuid.UUID, env Envelope) error
 	if rc != nil && ch != "" {
 		wire, err := json.Marshal(redisSignalMessage{
 			OriginID: h.originID,
+			Action:   redisActionPublish,
 			NodeID:   nodeID,
 			Envelope: env,
 		})
 		if err == nil {
 			_ = rc.Publish(ctx, ch, wire).Err()
 		}
+	}
+	return nil
+}
+
+// BroadcastAll pushes an Envelope to every WebSocket connection across this hub and all
+// peer replicas attached to Redis Pub/Sub (used for subject_type="any" revocations).
+func (h *Hub) BroadcastAll(ctx context.Context, env Envelope) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if env.CreatedAt.IsZero() {
+		env.CreatedAt = h.clk.Now().UTC()
+	}
+	if err := h.broadcastAllLocal(env); err != nil {
+		return err
+	}
+
+	h.mu.RLock()
+	rc := h.redisClient
+	ch := h.redisChan
+	h.mu.RUnlock()
+	if rc != nil && ch != "" {
+		wire, err := json.Marshal(redisSignalMessage{
+			OriginID: h.originID,
+			Action:   redisActionBroadcastAll,
+			Envelope: env,
+		})
+		if err == nil {
+			_ = rc.Publish(ctx, ch, wire).Err()
+		}
+	}
+	return nil
+}
+
+func (h *Hub) broadcastAllLocal(env Envelope) error {
+	nodeIDs := h.ConnectedNodeIDs()
+	for _, nid := range nodeIDs {
+		ev := env
+		ev.To = nid.String()
+		_ = h.publishLocal(nid, ev)
 	}
 	return nil
 }
@@ -301,20 +417,50 @@ func (h *Hub) publishLocal(nodeID uuid.UUID, env Envelope) error {
 		}
 	}
 	for _, c := range failed {
-		h.unregister(c)
+		becameEmpty := h.unregister(c)
 		c.closeWithCode(websocket.CloseGoingAway, "write_error")
+		if becameEmpty {
+			h.notifyDisconnect(c.nodeID)
+		}
 	}
 	return nil
 }
 
-// Disconnect closes all active signaling WS connections for nodeID (e.g. code 1008 on archive).
+// Disconnect closes all active signaling WS connections for nodeID (e.g. code 1008 on archive
+// or user disable) locally and fans out a Redis Pub/Sub disconnect control message to peers.
 func (h *Hub) Disconnect(nodeID uuid.UUID, closeCode int) int {
+	n := h.disconnectLocal(nodeID, closeCode)
+
+	h.mu.RLock()
+	rc := h.redisClient
+	ch := h.redisChan
+	h.mu.RUnlock()
+	if rc != nil && ch != "" {
+		wire, err := json.Marshal(redisSignalMessage{
+			OriginID:  h.originID,
+			Action:    redisActionDisconnect,
+			NodeID:    nodeID,
+			CloseCode: closeCode,
+		})
+		if err == nil {
+			pubCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			_ = rc.Publish(pubCtx, ch, wire).Err()
+			cancel()
+		}
+	}
+	return n
+}
+
+func (h *Hub) disconnectLocal(nodeID uuid.UUID, closeCode int) int {
 	h.mu.Lock()
 	m := h.subs[nodeID]
 	delete(h.subs, nodeID)
 	h.mu.Unlock()
 	for _, c := range m {
 		c.closeWithCode(closeCode, "disconnected")
+	}
+	if len(m) > 0 {
+		h.notifyDisconnect(nodeID)
 	}
 	return len(m)
 }
@@ -324,6 +470,17 @@ func (h *Hub) SubscriberCount(nodeID uuid.UUID) int {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
 	return len(h.subs[nodeID])
+}
+
+// TotalSubscriberCount reports the total number of live WebSocket connections on this hub.
+func (h *Hub) TotalSubscriberCount() int {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	total := 0
+	for _, m := range h.subs {
+		total += len(m)
+	}
+	return total
 }
 
 // ConnectedNodeIDs returns all node IDs currently connected to this hub instance.
@@ -346,18 +503,43 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	tok := extractToken(r)
 	nodeID, ownerID, err := h.VerifyChannelToken(tok)
 	if err != nil {
-		http.Error(w, `{"code":"unauthenticated","message":"invalid signaling channel token"}`, http.StatusUnauthorized)
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusUnauthorized)
+		_, _ = w.Write([]byte(`{"code":"unauthenticated","message":"invalid signaling channel token"}`))
 		return
 	}
+
+	h.mu.RLock()
+	verifier := h.verifier
+	h.mu.RUnlock()
+	if verifier != nil {
+		if verr := verifier(r.Context(), nodeID, ownerID); verr != nil {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusForbidden)
+			body, _ := json.Marshal(map[string]string{
+				"code":    "forbidden",
+				"message": verr.Error(),
+			})
+			_, _ = w.Write(body)
+			return
+		}
+	}
+
 	conn, err := h.upgrader.Upgrade(w, r, nil)
 	if err != nil {
 		return
 	}
 
-	client := h.register(nodeID, ownerID, conn)
+	client, first := h.register(nodeID, ownerID, conn)
+	if first {
+		h.notifyConnect(nodeID)
+	}
 	defer func() {
-		h.unregister(client)
+		becameEmpty := h.unregister(client)
 		client.closeWithCode(websocket.CloseNormalClosure, "")
+		if becameEmpty {
+			h.notifyDisconnect(nodeID)
+		}
 	}()
 
 	conn.SetPingHandler(func(appData string) error {
@@ -376,7 +558,7 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (h *Hub) register(nodeID, ownerID uuid.UUID, conn *websocket.Conn) *wsClient {
+func (h *Hub) register(nodeID, ownerID uuid.UUID, conn *websocket.Conn) (*wsClient, bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.nextID++
@@ -385,18 +567,23 @@ func (h *Hub) register(nodeID, ownerID uuid.UUID, conn *websocket.Conn) *wsClien
 		h.subs[nodeID] = make(map[uint64]*wsClient)
 	}
 	h.subs[nodeID][c.id] = c
-	return c
+	return c, len(h.subs[nodeID]) == 1
 }
 
-func (h *Hub) unregister(c *wsClient) {
+func (h *Hub) unregister(c *wsClient) bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if m, ok := h.subs[c.nodeID]; ok {
+		if _, exists := m[c.id]; !exists {
+			return false
+		}
 		delete(m, c.id)
 		if len(m) == 0 {
 			delete(h.subs, c.nodeID)
+			return true
 		}
 	}
+	return false
 }
 
 func extractToken(r *http.Request) string {

@@ -23,10 +23,22 @@ import (
 
 func (s *Server) handleListPolicies(c *gin.Context) {
 	p := mustPrincipal(c)
+	subjectID := strings.TrimSpace(c.Query("subject_id"))
+	if subjectID == "" {
+		if extID := firstNonEmpty(c.Query("subject_external_id"), c.Query("subjectExternalId")); extID != "" {
+			authProv := firstNonEmpty(c.Query("auth_provider"), c.Query("authProvider"))
+			u, err := s.deps.Auth.ResolveDelegatedUser(c.Request.Context(), "", extID, authProv)
+			if err != nil {
+				mapDomainErr(c, err)
+				return
+			}
+			subjectID = u.ID.String()
+		}
+	}
 	f := policy.ListFilter{
 		Domain:       strings.TrimSpace(c.Query("domain")),
 		Source:       strings.TrimSpace(c.Query("source")),
-		SubjectID:    strings.TrimSpace(c.Query("subject_id")),
+		SubjectID:    subjectID,
 		ResourceType: strings.TrimSpace(c.Query("resource_type")),
 		ResourceID:   strings.TrimSpace(c.Query("resource_id")),
 	}
@@ -49,17 +61,21 @@ func (s *Server) handleListPolicies(c *gin.Context) {
 }
 
 type upsertPolicyRequest struct {
-	Source       string         `json:"source" validate:"omitempty,oneof=admin external owner"`
-	Domain       string         `json:"domain" validate:"required,min=1,max=64"`
-	SubjectType  string         `json:"subjectType" validate:"required,oneof=user any"`
-	SubjectID    string         `json:"subjectId" validate:"required,min=1,max=128"`
-	ResourceType string         `json:"resourceType" validate:"required,min=1,max=32"`
-	ResourceID   string         `json:"resourceId" validate:"required,min=1,max=128"`
-	Action       string         `json:"action" validate:"required,min=1,max=128"`
-	Effect       string         `json:"effect" validate:"required,oneof=allow deny"`
-	Conditions   map[string]any `json:"conditions"`
-	ExpiresAt    *time.Time     `json:"expiresAt"`
-	Extra        map[string]any `json:"extra"`
+	Source                 string         `json:"source" validate:"omitempty,oneof=admin external owner"`
+	Domain                 string         `json:"domain" validate:"required,min=1,max=64"`
+	SubjectType            string         `json:"subjectType" validate:"omitempty,oneof=user any"`
+	SubjectID              string         `json:"subjectId" validate:"omitempty,min=1,max=128"`
+	SubjectExternalID      string         `json:"subjectExternalId" validate:"max=128"`
+	SubjectExternalIDSnake string         `json:"subject_external_id" validate:"max=128"`
+	AuthProvider           string         `json:"authProvider" validate:"max=32"`
+	AuthProviderSnake      string         `json:"auth_provider" validate:"max=32"`
+	ResourceType           string         `json:"resourceType" validate:"required,min=1,max=32"`
+	ResourceID             string         `json:"resourceId" validate:"required,min=1,max=128"`
+	Action                 string         `json:"action" validate:"required,min=1,max=128"`
+	Effect                 string         `json:"effect" validate:"required,oneof=allow deny"`
+	Conditions             map[string]any `json:"conditions"`
+	ExpiresAt              *time.Time     `json:"expiresAt"`
+	Extra                  map[string]any `json:"extra"`
 }
 
 func (s *Server) handleUpsertPolicy(c *gin.Context) {
@@ -73,6 +89,31 @@ func (s *Server) handleUpsertPolicy(c *gin.Context) {
 		writeErr(c, http.StatusBadRequest, "validation_error", err.Error())
 		return
 	}
+
+	subjectID := strings.TrimSpace(req.SubjectID)
+	subjectType := strings.TrimSpace(req.SubjectType)
+	if subjectID == "" {
+		extID := firstNonEmpty(req.SubjectExternalID, req.SubjectExternalIDSnake)
+		if extID == "" {
+			writeErr(c, http.StatusBadRequest, "validation_error", "subjectId or subjectExternalId is required")
+			return
+		}
+		authProv := firstNonEmpty(req.AuthProvider, req.AuthProviderSnake)
+		u, err := s.deps.Auth.ResolveDelegatedUser(c.Request.Context(), "", extID, authProv)
+		if err != nil {
+			mapDomainErr(c, err)
+			return
+		}
+		subjectID = u.ID.String()
+		if subjectType == "" {
+			subjectType = store.PolicySubjectUser
+		}
+	}
+	if subjectType == "" {
+		writeErr(c, http.StatusBadRequest, "validation_error", "subjectType is required")
+		return
+	}
+
 	src := req.Source
 	if src == "" {
 		src = callerMaxPolicySource(p)
@@ -85,11 +126,22 @@ func (s *Server) handleUpsertPolicy(c *gin.Context) {
 		}
 	}
 
+	prev, existed, _ := s.deps.Policy.FindByUniqueKey(
+		c.Request.Context(),
+		src,
+		req.Domain,
+		subjectType,
+		subjectID,
+		req.ResourceType,
+		req.ResourceID,
+		req.Action,
+	)
+
 	rule, err := s.deps.Policy.Upsert(c.Request.Context(), p.UserID, callerMaxPolicySource(p), policy.UpsertInput{
 		Source:       src,
 		Domain:       req.Domain,
-		SubjectType:  req.SubjectType,
-		SubjectID:    req.SubjectID,
+		SubjectType:  subjectType,
+		SubjectID:    subjectID,
 		ResourceType: req.ResourceType,
 		ResourceID:   req.ResourceID,
 		Action:       req.Action,
@@ -102,8 +154,14 @@ func (s *Server) handleUpsertPolicy(c *gin.Context) {
 		mapDomainErr(c, err)
 		return
 	}
-	if rule.Effect == store.PolicyEffectDeny && s.deps.Mesh != nil {
-		s.deps.Mesh.BroadcastPolicyRevocation(c.Request.Context(), rule, "policy_deny_upserted")
+	if s.deps.Mesh != nil {
+		if existed {
+			if policyChangeNarrowsOrRevokes(prev, rule) {
+				s.deps.Mesh.BroadcastPolicyRevocation(c.Request.Context(), rule, "policy_updated")
+			}
+		} else if rule.Effect == store.PolicyEffectDeny {
+			s.deps.Mesh.BroadcastPolicyRevocation(c.Request.Context(), rule, "policy_deny_upserted")
+		}
 	}
 	c.JSON(http.StatusOK, rule)
 }
@@ -363,20 +421,33 @@ func (s *Server) handleRegisterCapabilities(c *gin.Context) {
 		writeErr(c, http.StatusBadRequest, "validation_error", err.Error())
 		return
 	}
-	if err := s.deps.Policy.Registry().Register(policy.DomainCapabilities{
+	dc, err := s.deps.Policy.RegisterAndPersistCapability(c.Request.Context(), policy.DomainCapabilities{
 		Domain:       req.Domain,
 		Description:  req.Description,
 		Capabilities: req.Capabilities,
-	}); err != nil {
+	})
+	if err != nil {
 		writeErr(c, http.StatusBadRequest, "bad_request", err.Error())
 		return
 	}
-	dc, _ := s.deps.Policy.Registry().Get(req.Domain)
 	c.JSON(http.StatusOK, dc)
 }
 
+func (s *Server) handleGetPolicyPublicKey(c *gin.Context) {
+	if s.deps.Policy == nil || s.deps.Policy.Signer() == nil {
+		writeErr(c, http.StatusServiceUnavailable, "unavailable", "policy ticket signer is not configured")
+		return
+	}
+	signer := s.deps.Policy.Signer()
+	c.JSON(http.StatusOK, gin.H{
+		"publicKey": signer.PublicKeyBase64(),
+		"keyId":     signer.KeyID(),
+		"algorithm": "Ed25519",
+	})
+}
+
 type policyTicketRequest struct {
-	NodeID     string `json:"nodeId" validate:"required,uuid"`
+	NodeID     string `json:"nodeId" validate:"required,min=1,max=128"`
 	Domain     string `json:"domain" validate:"max=64"`
 	SessionID  string `json:"sessionId"`
 	TTLSeconds int    `json:"ttlSeconds"`
@@ -398,8 +469,7 @@ func (s *Server) handleIssuePolicyTicket(c *gin.Context) {
 		writeLocalizedErr(c, http.StatusBadRequest, "validation_error", "err.policy_domain_required", nil, policy.ErrDomainRequired.Error())
 		return
 	}
-	nodeID, _ := uuid.Parse(req.NodeID)
-	node, err := s.deps.Mesh.ResolveNode(c.Request.Context(), nodeID.String())
+	node, err := s.deps.Mesh.ResolveNode(c.Request.Context(), strings.TrimSpace(req.NodeID))
 	if err != nil {
 		mapDomainErr(c, err)
 		return

@@ -4,6 +4,7 @@ import type {
   AuthTokenResponse,
   CapabilityDefinition,
   ConnectionRecordView,
+  ConnectionSummaryView,
   ConsoleModuleNav,
   DeviceAuthApproveResponse,
   DomainCapabilities,
@@ -25,6 +26,7 @@ import type {
   PreAuthKeyView,
   RelayAuthConfig,
   RelayKind,
+  RelayProbeResponse,
   RelayView,
   SetupStatusResponse,
   UserStatus,
@@ -389,6 +391,12 @@ export const api = {
     });
   },
 
+  probeRelay(id: string): Promise<RelayProbeResponse> {
+    return request<RelayProbeResponse>(`/v1/relays/${encodeURIComponent(id)}/probe`, {
+      method: 'POST',
+    });
+  },
+
   // 5. Connections
   async listConnections(filter?: {
     status?: string;
@@ -411,6 +419,19 @@ export const api = {
       connections: res.connections ?? [],
       total: res.total ?? 0,
     };
+  },
+
+  getConnectionsSummary(filter?: {
+    node_id?: string;
+    from?: string;
+    to?: string;
+  }): Promise<ConnectionSummaryView> {
+    const qs = buildQuery({
+      node_id: filter?.node_id,
+      from: filter?.from,
+      to: filter?.to,
+    });
+    return request<ConnectionSummaryView>(`/v1/connections/summary${qs}`);
   },
 
   // 6. Policies & Capabilities

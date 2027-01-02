@@ -4,9 +4,15 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"crypto/sha256"
+	"crypto/x509"
 	"encoding/base64"
+	"encoding/hex"
+	"encoding/pem"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"time"
@@ -67,9 +73,91 @@ func NewTicketSigner(pub ed25519.PublicKey, priv ed25519.PrivateKey, clk clock.C
 	return &TicketSigner{pub: pub, priv: priv, clk: clk}, nil
 }
 
+// LoadOrCreateTicketSigner loads an Ed25519 signing key from keyFile (PEM PKCS#8 or raw/base64)
+// or auto-generates and persists a new PKCS#8 PEM key with 0600 permissions when the file does
+// not exist yet. When keyFile is empty, an ephemeral random keypair is generated in memory.
+func LoadOrCreateTicketSigner(keyFile string, clk clock.Clock) (*TicketSigner, error) {
+	path := strings.TrimSpace(keyFile)
+	if path == "" {
+		return NewTicketSigner(nil, nil, clk)
+	}
+	raw, err := os.ReadFile(path)
+	if err == nil && len(strings.TrimSpace(string(raw))) > 0 {
+		priv, perr := parseEd25519PrivateKey(raw)
+		if perr != nil {
+			return nil, fmt.Errorf("policy: parse ticket signing key %s: %w", path, perr)
+		}
+		return NewTicketSigner(nil, priv, clk)
+	}
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, fmt.Errorf("policy: read ticket signing key %s: %w", path, err)
+	}
+
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		return nil, fmt.Errorf("policy: generate ed25519 key: %w", err)
+	}
+	der, err := x509.MarshalPKCS8PrivateKey(priv)
+	if err != nil {
+		return nil, fmt.Errorf("policy: marshal ed25519 pkcs8: %w", err)
+	}
+	pemBytes := pem.EncodeToMemory(&pem.Block{
+		Type:  "PRIVATE KEY",
+		Bytes: der,
+	})
+	if dir := filepath.Dir(path); dir != "" && dir != "." {
+		if mkErr := os.MkdirAll(dir, 0o700); mkErr != nil {
+			return nil, fmt.Errorf("policy: create ticket key dir: %w", mkErr)
+		}
+	}
+	if werr := os.WriteFile(path, pemBytes, 0o600); werr != nil {
+		return nil, fmt.Errorf("policy: persist ticket signing key %s: %w", path, werr)
+	}
+	_ = os.Chmod(path, 0o600)
+	return NewTicketSigner(pub, priv, clk)
+}
+
+func parseEd25519PrivateKey(raw []byte) (ed25519.PrivateKey, error) {
+	if block, _ := pem.Decode(raw); block != nil {
+		parsed, err := x509.ParsePKCS8PrivateKey(block.Bytes)
+		if err != nil {
+			return nil, err
+		}
+		priv, ok := parsed.(ed25519.PrivateKey)
+		if !ok {
+			return nil, errors.New("not an Ed25519 private key")
+		}
+		return priv, nil
+	}
+	if len(raw) == ed25519.PrivateKeySize {
+		return ed25519.PrivateKey(append([]byte(nil), raw...)), nil
+	}
+	if len(raw) == ed25519.SeedSize {
+		return ed25519.NewKeyFromSeed(raw), nil
+	}
+	trimmed := strings.TrimSpace(string(raw))
+	for _, enc := range []*base64.Encoding{base64.StdEncoding, base64.RawStdEncoding, base64.RawURLEncoding} {
+		if dec, err := enc.DecodeString(trimmed); err == nil {
+			if len(dec) == ed25519.PrivateKeySize {
+				return ed25519.PrivateKey(dec), nil
+			}
+			if len(dec) == ed25519.SeedSize {
+				return ed25519.NewKeyFromSeed(dec), nil
+			}
+		}
+	}
+	return nil, errors.New("unrecognized Ed25519 private key format")
+}
+
 // PublicKeyBase64 returns the raw 32-byte Ed25519 public key encoded in base64 (for offline PEP verification).
 func (s *TicketSigner) PublicKeyBase64() string {
 	return base64.StdEncoding.EncodeToString(s.pub)
+}
+
+// KeyID returns a deterministic short fingerprint of the Ed25519 public key.
+func (s *TicketSigner) KeyID() string {
+	sum := sha256.Sum256(s.pub)
+	return hex.EncodeToString(sum[:8])
 }
 
 // Sign signs TicketClaims as a compact EdDSA JWT.
@@ -141,7 +229,8 @@ func (e *Engine) IssueTicketWithEpoch(
 
 	// Determine the set of actions to evaluate: all capabilities registered in domain + any explicit rule actions.
 	actionSet := make(map[string]struct{})
-	if dc, ok := e.registry.Get(domain); ok {
+	dc, domainRegistered := e.registry.Get(domain)
+	if domainRegistered {
 		for _, c := range dc.Capabilities {
 			if c.Action != "*" {
 				actionSet[c.Action] = struct{}{}
@@ -153,12 +242,17 @@ func (e *Engine) IssueTicketWithEpoch(
 	if err != nil {
 		return "", TicketClaims{}, err
 	}
+	isOwner := ownerID != uuid.Nil && ownerID == subjectID
+	hasWildcardAllow := false
 	for _, r := range candidates {
+		if r.Action == "*" && r.Effect == store.PolicyEffectAllow {
+			hasWildcardAllow = true
+		}
 		if r.Action != "*" {
 			actionSet[r.Action] = struct{}{}
 		}
 	}
-	if len(actionSet) == 0 {
+	if (!domainRegistered && (isOwner || hasWildcardAllow)) || len(actionSet) == 0 {
 		actionSet["*"] = struct{}{}
 	}
 
@@ -209,7 +303,6 @@ func (e *Engine) IssueTicketWithEpoch(
 		}
 	}
 
-	isOwner := ownerID != uuid.Nil && ownerID == subjectID
 	if !isOwner && len(allowedActions) == 0 {
 		return "", TicketClaims{}, ErrTicketDenied
 	}

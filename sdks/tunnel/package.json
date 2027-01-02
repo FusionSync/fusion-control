@@ -59,7 +59,7 @@
     "@fusionsync/gatekeeper": "^1.0.0"
   },
   "peerDependencies": {
-    "@fusionsync/devicenet": "^0.1.0"
+    "@fusionsync/devicenet": "^0.1.0-alpha.1 || ^0.1.0"
   },
   "devDependencies": {
     "@types/node": "^22.10.0",

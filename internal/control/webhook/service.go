@@ -443,6 +443,32 @@ func (s *Service) ListDeliveries(ctx context.Context, subscriptionID uuid.UUID, 
 	return out, nil
 }
 
+// DeliveryStatusCounts returns delivery counts grouped by status (for /metrics).
+func (s *Service) DeliveryStatusCounts(ctx context.Context) (map[string]int64, error) {
+	type row struct {
+		Status string
+		Count  int64
+	}
+	var rows []row
+	if err := s.db.WithContext(ctx).
+		Model(&store.WebhookDelivery{}).
+		Select("status, COUNT(*) AS count").
+		Group("status").
+		Scan(&rows).Error; err != nil {
+		return nil, err
+	}
+	out := map[string]int64{
+		store.WebhookDeliveryPending:    0,
+		store.WebhookDeliveryRetrying:   0,
+		store.WebhookDeliveryDelivered:  0,
+		store.WebhookDeliveryDeadLetter: 0,
+	}
+	for _, r := range rows {
+		out[r.Status] = r.Count
+	}
+	return out, nil
+}
+
 func normalizeEvents(events []string) ([]string, error) {
 	if len(events) == 0 {
 		return []string{"*"}, nil

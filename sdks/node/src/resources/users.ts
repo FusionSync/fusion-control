@@ -67,6 +67,21 @@ export class UsersResource {
     );
   }
 
+  /** GET /v1/users/external — exact lookup of an external shadow user by (auth_provider, auth_subject). */
+  getExternal(
+    authProvider: string,
+    authSubject: string,
+    options?: RequestOptions,
+  ): Promise<User> {
+    return this.client.request<User>('/v1/users/external', {
+      query: {
+        auth_provider: authProvider,
+        auth_subject: authSubject,
+      },
+      options,
+    });
+  }
+
   /** PUT /v1/users/external */
   upsertExternal(input: UpsertExternalUserRequest, options?: RequestOptions): Promise<User> {
     return this.client.request<User>('/v1/users/external', {

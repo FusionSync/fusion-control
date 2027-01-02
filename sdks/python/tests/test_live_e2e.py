@@ -379,6 +379,22 @@ def test_live_sync_full_lifecycle_and_i18n(live_control_url: str) -> None:
         assert ticket.claims.node_id == node_id
         assert ticket.claims.is_owner is True
 
+        # P0-2 / P0-6 / P1 endpoints
+        pub_key = client.policies.get_public_key()
+        assert pub_key.algorithm == "Ed25519"
+        assert pub_key.public_key == ticket.public_key
+
+        mesh_tok = client.nodes.mesh_token(node_id)
+        assert mesh_tok.control_plane.token
+        assert mesh_tok.control_plane.websocket_url
+
+        found_ext = client.users.get_external("oidc", "oidc-subject-42")
+        assert found_ext.id == ext_user.id
+
+        conn_sum = client.connections.summary()
+        assert conn_sum.total_count >= 1
+        assert conn_sum.relay_count >= 1
+
         assert client.policies.delete(rule.id).ok is True
 
         # 7. Console modules endpoint

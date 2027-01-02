@@ -5,6 +5,7 @@ import type {
   ListPoliciesFilter,
   OkResponse,
   PolicyDomainCapabilities,
+  PolicyPublicKey,
   PolicyRule,
   PolicyTicket,
   RegisterCapabilityRequest,
@@ -31,6 +32,8 @@ export class PoliciesResource {
         domain: filter?.domain,
         source: filter?.source,
         subject_id: filter?.subjectId,
+        subject_external_id: filter?.subjectExternalId,
+        auth_provider: filter?.authProvider,
         resource_type: filter?.resourceType,
         resource_id: filter?.resourceId,
       },
@@ -105,6 +108,13 @@ export class PoliciesResource {
     return this.client.request<PolicyDomainCapabilities>('/v1/policy/capabilities', {
       method: 'POST',
       body: input,
+      options,
+    });
+  }
+
+  /** GET /v1/policy/public-key — fetch the Ed25519 public key for offline ticket verification. */
+  getPublicKey(options?: RequestOptions): Promise<PolicyPublicKey> {
+    return this.client.request<PolicyPublicKey>('/v1/policy/public-key', {
       options,
     });
   }

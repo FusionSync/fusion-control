@@ -54,6 +54,17 @@ paths:
           description: Ready
         "503":
           description: Not ready
+  /metrics:
+    get:
+      summary: Prometheus text exposition metrics (WS connections, nodes, DERP verify, webhook deliveries, HTTP requests)
+      security: []
+      responses:
+        "200":
+          description: Prometheus text exposition format metrics
+          content:
+            text/plain:
+              schema:
+                type: string
   /internal/derp/verify:
     post:
       summary: Optional Tailscale derper --verify-client-url admission callback (gated by FUSION_CONTROL_DERP_VERIFY_ENABLED)
@@ -258,6 +269,26 @@ paths:
         "200":
           description: Password reset
   /v1/users/external:
+    get:
+      summary: Exact lookup of an external shadow user by auth_provider and auth_subject (admin)
+      parameters:
+        - name: auth_provider
+          in: query
+          required: true
+          schema: { type: string }
+        - name: auth_subject
+          in: query
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: External user found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UserView"
+        "404":
+          description: User not found
     put:
       summary: Idempotently upsert external shadow user by (auth_provider, auth_subject)
       responses:
@@ -271,13 +302,13 @@ paths:
   # 3. Nodes, Pairing, Signaling & DeviceNet Wire Protocol
   /v1/nodes:
     get:
-      summary: List nodes (?status=active|archived, ?ids=..., ?owner_id=...)
+      summary: List nodes (?status=active|archived, ?ids=..., ?owner_id=..., ?device_net_id=..., ?terminal_id=...)
       responses:
         "200":
           description: Node list
   /v1/nodes/{id}:
     get:
-      summary: Get node detail by UUID
+      summary: Get node detail by UUID, device_net_id, or terminal_id
       responses:
         "200":
           description: Node detail
@@ -415,6 +446,16 @@ paths:
       responses:
         "200":
           description: Relay deleted
+  /v1/relays/{id}/probe:
+    post:
+      summary: Actively probe a DERP (pinned-IP HTTP 101 / /derp/probe) or STUN/TURN (RFC 5389 UDP Binding) relay (admin)
+      responses:
+        "200":
+          description: Relay health probe result
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RelayProbeResponse"
 
   # 5. Connections
   /v1/connections:
@@ -423,6 +464,16 @@ paths:
       responses:
         "200":
           description: Connection records list
+  /v1/connections/summary:
+    get:
+      summary: Aggregate connection counts, direct/relay ratios, and average RTT (?from=&to=&node_id=)
+      responses:
+        "200":
+          description: Connection summary metrics
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ConnectionSummaryView"
   /v1/connections/report:
     post:
       summary: Record or close a real connection_records fact entry
@@ -478,10 +529,20 @@ paths:
         "200":
           description: Capability registry
     post:
-      summary: Idempotently register or extend a capability domain dictionary at runtime (admin)
+      summary: Idempotently register or extend a capability domain dictionary at runtime and persist to SQL (admin)
       responses:
         "200":
           description: Domain capabilities registered
+  /v1/policy/public-key:
+    get:
+      summary: Get the Ed25519 ticket verification public key for offline PEPs
+      responses:
+        "200":
+          description: Ed25519 public key metadata
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PolicyPublicKeyResponse"
   /v1/policy/ticket:
     post:
       summary: Issue short-lived Ed25519 signed policy ticket for an explicit capability domain PEP
@@ -495,7 +556,7 @@ paths:
               properties:
                 nodeId:
                   type: string
-                  format: uuid
+                  description: Node UUID, device_net_id, or terminal_id
                 domain:
                   type: string
                   minLength: 1
@@ -863,6 +924,31 @@ components:
         extra: { type: object }
         createdAt: { type: string, format: date-time }
         updatedAt: { type: string, format: date-time }
+    RelayProbeResponse:
+      type: object
+      properties:
+        healthy: { type: boolean }
+        latencyMs: { type: integer }
+        checkedAt: { type: string, format: date-time }
+        error: { type: string }
+    ConnectionSummaryView:
+      type: object
+      properties:
+        totalCount: { type: integer }
+        activeCount: { type: integer }
+        closedCount: { type: integer }
+        rejectedCount: { type: integer }
+        directCount: { type: integer }
+        relayCount: { type: integer }
+        directRate: { type: number }
+        relayRate: { type: number }
+        avgRttMs: { type: number }
+    PolicyPublicKeyResponse:
+      type: object
+      properties:
+        publicKey: { type: string }
+        keyId: { type: string }
+        algorithm: { type: string }
     DERPVerifyRequest:
       type: object
       required: [NodePublic]
@@ -1007,6 +1093,7 @@ components:
       type: object
       properties:
         node_id: { type: string }
+        policy_public_key: { type: string }
         control_plane: { $ref: "#/components/schemas/MeshControlPlane" }
         ice_servers: { type: array, items: { $ref: "#/components/schemas/MeshICEServer" } }
         relay_urls: { type: array, items: { type: string } }

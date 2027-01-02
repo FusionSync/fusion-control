@@ -19,14 +19,18 @@ npm install @fusionsync/tunnel @fusionsync/devicenet
 
 ### 1. Remote Node (Server Side)
 
-Register both `/fusion/tcp-forward/1.0.0` and `/fusion/socks5/1.0.0` handlers on your DeviceNet runtime:
+Register both `/fusion/tcp-forward/1.0.0` and `/fusion/socks5/1.0.0` handlers on your DeviceNet runtime, and wire live revocation from `SignalClient` in one line with `bindRevocationGuard`:
 
 ```ts
+import { FusionControlClient, SignalClient } from '@fusionsync/control-sdk';
 import { ChannelTicketGuard } from '@fusionsync/gatekeeper';
-import { registerTunnelHandlers } from '@fusionsync/tunnel';
+import { bindRevocationGuard, registerTunnelHandlers } from '@fusionsync/tunnel';
+
+const control = new FusionControlClient({ baseUrl: controlUrl, token: nodeToken });
+const { publicKey } = await control.policy.getPublicKey();
 
 const guard = new ChannelTicketGuard({
-  publicKey: controlPlaneEd25519PublicKeyBase64,
+  publicKey,
   expectedDomain: 'tunnel',
   expectedNodeId: localNodeId,
 });
@@ -36,8 +40,27 @@ const tunnelServer = registerTunnelHandlers(deviceNetwork, {
   idleTimeoutMs: 5 * 60_000,
 });
 
-// Immediately terminate all active tunnels when a revocation push arrives:
-// guard.revoke({ newEpoch: revocationPush.epoch, reason: 'policy_revoked' });
+// 1-line real-time revocation wiring: policy changes, access toggles, and node archives
+// immediately abort active TCP forward & SOCKS5 streams and bump the epoch floor.
+const signalClient = new SignalClient({ client: control, terminalId: localTerminalId });
+const unbindRevocation = bindRevocationGuard(signalClient, guard, { nodeId: localNodeId });
+await signalClient.connect();
+```
+
+#### Loopback Default vs. Explicit CIDR Rules for SOCKS5 & TCP Forward
+
+By default, `TargetAddressJail` operates strictly **fail-closed to loopback only** (`127.0.0.1/32` and `::1/128`), protecting remote hosts from SSRF against LAN services or cloud metadata endpoints (`169.254.169.254`, `fe80::/10`, etc. remain hard-blocked).
+
+- **Non-owner callers** can only reach non-loopback targets (such as a private LAN subnet or outbound internet over SOCKS5) when an explicit `tunnel` policy rule in `fusion-control` grants `conditions.allowed_cidrs` (for example, `["10.0.0.0/8"]` or `["0.0.0.0/0", "::/0"]`).
+- **Node owners** also default to loopback (`127.0.0.1/32`, `::1/128`) unless either an explicit `allowed_cidrs` policy rule applies or the host explicitly opts in via `ownerDefaultCidrs` on `registerTunnelHandlers`:
+
+```ts
+const tunnelServer = registerTunnelHandlers(deviceNetwork, {
+  guard,
+  // Opt-in for node owner only (never applies to non-owners; dangerous metadata/link-local
+  // ranges remain hard-blocked unless allowDangerousRanges: true is explicitly set).
+  ownerDefaultCidrs: ['127.0.0.1/32', '::1/128', '10.0.0.0/8'],
+});
 ```
 
 ### 2. Local Client — TCP Port Forward (HTTP / SSH / VNC)

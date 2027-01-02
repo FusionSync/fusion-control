@@ -60,3 +60,11 @@ export {
   type RegisterTunnelHandlersOptions,
   type TunnelServerHandle,
 } from './server.js';
+
+export {
+  bindRevocationGuard,
+  type BindRevocationGuardOptions,
+  type NodeAccessChangedSignalPayload,
+  type PolicyRevokedSignalPayload,
+  type RevocationSignalClient,
+} from './revocation.js';

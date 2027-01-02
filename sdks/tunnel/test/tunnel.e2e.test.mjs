@@ -17,6 +17,7 @@ import {
   PROTOCOL_TCP_FORWARD,
   Socks5Atyp,
   Socks5ReplyCode,
+  bindRevocationGuard,
   createSocks5ProxyListener,
   createTcpForwardListener,
   encodeControlFrame,
@@ -328,11 +329,25 @@ async function createTicketAuthority() {
       return tkt.data.ticket;
     };
 
+    const issueOwnerTicket = async () => {
+      const tkt = await reqJson('POST', '/v1/policy/ticket', adminToken, {
+        nodeId,
+        domain: 'tunnel',
+        ttlSeconds: 300,
+      });
+      assert.equal(tkt.status, 200, `issue owner ticket failed: ${JSON.stringify(tkt)}`);
+      return tkt.data.ticket;
+    };
+
     return {
       mode: 'live-fusion-control',
+      baseUrl,
+      adminToken,
       nodeId,
       publicKey,
       issueGuestTicket,
+      issueOwnerTicket,
+      clearGuestPolicies,
       close: async () => {
         proc.kill('SIGTERM');
         await new Promise((r) => proc.once('exit', r));
@@ -557,6 +572,7 @@ describe('@fusionsync/tunnel exports & framing', () => {
     assert.equal(typeof cjs.createTcpForwardListener, 'function');
     assert.equal(typeof cjs.createSocks5ProxyListener, 'function');
     assert.equal(typeof cjs.registerTunnelHandlers, 'function');
+    assert.equal(typeof cjs.bindRevocationGuard, 'function');
     assert.equal(PROTOCOL_TCP_FORWARD, '/fusion/tcp-forward/1.0.0');
     assert.equal(PROTOCOL_SOCKS5, '/fusion/socks5/1.0.0');
     assert.equal(DEFAULT_TUNNEL_GROUP, 'tunnel');
@@ -567,6 +583,84 @@ describe('@fusionsync/tunnel exports & framing', () => {
       () => encodeControlFrame({ huge: 'x'.repeat(MAX_CONTROL_FRAME_BYTES + 128) }),
       { code: 'tunnel/frame-too-large' },
     );
+  });
+
+  it('bindRevocationGuard wires policy.revoked & node.access_changed directly to guard.revoke', () => {
+    const { publicKey } = generateKeyPairSync('ed25519');
+    const guard = new ChannelTicketGuard({
+      publicKey,
+      expectedDomain: 'tunnel',
+      expectedNodeId: 'node-1',
+    });
+
+    const listeners = { 'policy.revoked': new Set(), 'node.access_changed': new Set() };
+    const fakeSignal = {
+      on(event, fn) {
+        listeners[event].add(fn);
+        return () => listeners[event].delete(fn);
+      },
+      off(event, fn) {
+        listeners[event].delete(fn);
+      },
+    };
+
+    const aborted = [];
+    guard.registerActiveChannel({
+      channelId: 'ch-1',
+      subjectId: 'user-a',
+      domain: 'tunnel',
+      epoch: 1,
+      abort: (reason) => aborted.push(['ch-1', reason]),
+    });
+    guard.registerActiveChannel({
+      channelId: 'ch-2',
+      subjectId: 'user-b',
+      domain: 'tunnel',
+      epoch: 2,
+      abort: (reason) => aborted.push(['ch-2', reason]),
+    });
+
+    const unbind = bindRevocationGuard(fakeSignal, guard, { nodeId: 'node-1' });
+
+    // Ignore events for other nodes
+    for (const fn of listeners['policy.revoked']) {
+      fn({ node_id: 'other-node', revocation_epoch: 5, reason: 'other' });
+    }
+    assert.equal(guard.activeCount, 2);
+
+    // Policy revoked for user-a at epoch 2 aborts ch-1 only
+    for (const fn of listeners['policy.revoked']) {
+      fn({
+        node_id: 'node-1',
+        subject_type: 'user',
+        subject_id: 'user-a',
+        domain: 'tunnel',
+        revocation_epoch: 2,
+        reason: 'policy_deleted',
+      });
+    }
+    assert.equal(guard.activeCount, 1);
+    assert.deepEqual(aborted, [['ch-1', 'policy_deleted']]);
+
+    // node.access_changed allow_remote_access=false aborts all remaining channels
+    for (const fn of listeners['node.access_changed']) {
+      fn({
+        node_id: 'node-1',
+        allow_remote_access: false,
+        revocation_epoch: 3,
+        reason: 'node_access_updated',
+      });
+    }
+    assert.equal(guard.activeCount, 0);
+    assert.equal(guard.currentEpoch, 3);
+    assert.deepEqual(aborted, [
+      ['ch-1', 'policy_deleted'],
+      ['ch-2', 'node_access_updated'],
+    ]);
+
+    unbind();
+    assert.equal(listeners['policy.revoked'].size, 0);
+    assert.equal(listeners['node.access_changed'].size, 0);
   });
 });
 
@@ -1042,6 +1136,113 @@ describe('@fusionsync/tunnel real DeviceNet E2E (LIVE DERP + LAN TCP + Zero-Trus
     } finally {
       await pair.stop();
       await httpSrv.close();
+      await echoSrv.close();
+      await authority.close();
+    }
+  });
+
+  it('3. LIVE bindRevocationGuard + SignalClient end-to-end revocation & ownerDefaultCidrs opt-in', async () => {
+    const authority = await createTicketAuthority();
+    if (authority.mode !== 'live-fusion-control') {
+      await authority.close();
+      return;
+    }
+
+    const { FusionControlClient, SignalClient } = await import(
+      pathToFileURL(path.resolve(path.dirname(new URL(import.meta.url).pathname), '../../node/dist/index.js')).href
+    );
+
+    const echoSrv = await startEchoServer();
+    const pair = await startDeviceNetPair(dn, 'lan-tcp');
+
+    try {
+      const control = new FusionControlClient({
+        baseUrl: authority.baseUrl,
+        token: authority.adminToken,
+      });
+      const { publicKey } = await control.policy.getPublicKey();
+      assert.equal(publicKey, authority.publicKey);
+
+      const guard = new ChannelTicketGuard({
+        publicKey,
+        expectedDomain: 'tunnel',
+        expectedNodeId: authority.nodeId,
+      });
+
+      const serverHandle = registerTunnelHandlers(pair.server, {
+        guard,
+        ownerDefaultCidrs: ['127.0.0.1/32', '::1/128', '10.0.0.0/8'],
+        resolver: async (hostname) => {
+          if (hostname === 'lan-target.internal') {
+            return [{ address: '10.1.2.3', family: 4 }];
+          }
+          return [{ address: '127.0.0.1', family: 4 }];
+        },
+      });
+
+      // 1-line live revocation wiring via SignalClient -> bindRevocationGuard!
+      const signalClient = new SignalClient({
+        client: control,
+        terminalId: 'target-tunnel-node',
+        reconnect: false,
+      });
+      const revokedEvents = [];
+      const unbind = bindRevocationGuard(signalClient, guard, {
+        nodeId: authority.nodeId,
+        onRevoked: (ev, res) => revokedEvents.push({ ev, res }),
+      });
+      await signalClient.connect();
+
+      const guestTicket = await authority.issueGuestTicket({
+        actions: ['tunnel:tcp'],
+        conditions: {
+          allowed_cidrs: ['127.0.0.1/32'],
+          allowed_ports: [`${echoSrv.port}`],
+          max_connections: 4,
+        },
+      });
+
+      const tcpFwd = await createTcpForwardListener(pair.client, {
+        peerId: pair.server.localIdentity.id,
+        getTicket: () => guestTicket,
+        targetHost: '127.0.0.1',
+        targetPort: echoSrv.port,
+      });
+
+      try {
+        const sock = net.createConnection({ host: tcpFwd.address.host, port: tcpFwd.address.port });
+        sock.on('error', () => {});
+        await new Promise((resolve, reject) => {
+          sock.once('connect', resolve);
+          sock.once('error', reject);
+        });
+        sock.write('live-revocation-check');
+        const echoed = await new Promise((resolve, reject) => {
+          sock.once('data', resolve);
+          sock.once('error', reject);
+        });
+        assert.equal(echoed.toString('utf8'), 'live-revocation-check');
+        assert.equal(guard.activeCount, 1);
+
+        const closedPromise = new Promise((resolve) => sock.once('close', () => resolve(Date.now())));
+        const startMs = Date.now();
+
+        // Delete guest policy on live fusion-control -> WS pushes policy.revoked -> bindRevocationGuard aborts stream!
+        await authority.clearGuestPolicies();
+
+        const closedAt = await closedPromise;
+        assert.ok(closedAt - startMs < 2000, `live WS revocation took ${closedAt - startMs}ms`);
+        assert.equal(guard.activeCount, 0);
+        assert.ok(revokedEvents.some((e) => e.ev === 'policy.revoked' && e.res.revokedCount >= 1));
+      } finally {
+        await tcpFwd.close();
+        unbind();
+        signalClient.close();
+      }
+
+      await serverHandle.dispose();
+    } finally {
+      await pair.stop();
       await echoSrv.close();
       await authority.close();
     }

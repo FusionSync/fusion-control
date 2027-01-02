@@ -10,6 +10,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/FusionSync/fusion-control/pkg/sdk/meshv1"
 )
 
 // APIError wraps a non-2xx fusion-control HTTP response.
@@ -84,6 +86,15 @@ func (c *HTTPClient) Login(ctx context.Context, username, password string) (Auth
 	return out, err
 }
 
+func (c *HTTPClient) GetExternalUser(ctx context.Context, authProvider, authSubject string) (UserView, error) {
+	q := url.Values{}
+	q.Set("auth_provider", authProvider)
+	q.Set("auth_subject", authSubject)
+	var out UserView
+	err := c.doJSON(ctx, http.MethodGet, RouteUsersExternal+"?"+q.Encode(), nil, &out)
+	return out, err
+}
+
 func (c *HTTPClient) ListNodes(ctx context.Context) ([]NodeView, error) {
 	var resp struct {
 		Nodes []NodeView `json:"nodes"`
@@ -104,12 +115,51 @@ func (c *HTTPClient) ArchiveNode(ctx context.Context, nodeID string) (NodeView, 
 	return out, err
 }
 
+func (c *HTTPClient) MeshToken(ctx context.Context, terminalID string) (meshv1.TokenResponse, error) {
+	var out meshv1.TokenResponse
+	body := map[string]string{}
+	if strings.TrimSpace(terminalID) != "" {
+		body["terminal_id"] = strings.TrimSpace(terminalID)
+	}
+	err := c.doJSON(ctx, http.MethodPost, meshv1.PrefixV1+meshv1.PathToken, body, &out)
+	return out, err
+}
+
 func (c *HTTPClient) ListRelays(ctx context.Context) ([]RelayView, error) {
 	var resp struct {
 		Relays []RelayView `json:"relays"`
 	}
 	err := c.doJSON(ctx, http.MethodGet, RouteRelays, nil, &resp)
 	return resp.Relays, err
+}
+
+func (c *HTTPClient) ProbeRelay(ctx context.Context, relayID string) (RelayProbeResponse, error) {
+	var out RelayProbeResponse
+	err := c.doJSON(ctx, http.MethodPost, "/v1/relays/"+url.PathEscape(relayID)+"/probe", nil, &out)
+	return out, err
+}
+
+func (c *HTTPClient) GetConnectionsSummary(ctx context.Context, from, to string) (ConnectionSummaryView, error) {
+	q := url.Values{}
+	if strings.TrimSpace(from) != "" {
+		q.Set("from", strings.TrimSpace(from))
+	}
+	if strings.TrimSpace(to) != "" {
+		q.Set("to", strings.TrimSpace(to))
+	}
+	path := RouteConnectionsSummary
+	if enc := q.Encode(); enc != "" {
+		path += "?" + enc
+	}
+	var out ConnectionSummaryView
+	err := c.doJSON(ctx, http.MethodGet, path, nil, &out)
+	return out, err
+}
+
+func (c *HTTPClient) GetPolicyPublicKey(ctx context.Context) (PolicyPublicKeyResponse, error) {
+	var out PolicyPublicKeyResponse
+	err := c.doJSON(ctx, http.MethodGet, RoutePolicyPublicKey, nil, &out)
+	return out, err
 }
 
 func (c *HTTPClient) ListConsoleModules(ctx context.Context) ([]ConsoleModuleNav, error) {

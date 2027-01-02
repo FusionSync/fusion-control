@@ -469,3 +469,18 @@ func (d *WebhookDelivery) BeforeCreate(_ *gorm.DB) error {
 	}
 	return nil
 }
+
+// -----------------------------------------------------------------------------
+// 11. policy_capabilities (persistent dynamic policy domain catalogs)
+// -----------------------------------------------------------------------------
+
+// PolicyCapabilityRecord persists a dynamically registered policy domain catalog
+// across control-plane restarts and multi-replica boots.
+type PolicyCapabilityRecord struct {
+	Domain           string         `gorm:"column:domain;type:varchar(64);primaryKey" json:"domain"`
+	Description      string         `gorm:"column:description;type:varchar(256);not null;default:''" json:"description"`
+	CapabilitiesJSON datatypes.JSON `gorm:"column:capabilities_json;type:jsonb;not null;default:'[]'" json:"capabilitiesJson"`
+	UpdatedAt        time.Time      `gorm:"column:updated_at;not null" json:"updatedAt"`
+}
+
+func (PolicyCapabilityRecord) TableName() string { return "policy_capabilities" }

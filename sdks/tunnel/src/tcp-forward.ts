@@ -75,6 +75,12 @@ export interface TcpForwardServerOptions {
   readonly resolver?: DnsResolver;
   /** Opt-in override allowing hard-blocked metadata/link-local ranges (default: `false`). */
   readonly allowDangerousRanges?: boolean;
+  /**
+   * Optional opt-in default CIDRs for node owner tickets when no explicit `allowed_cidrs`
+   * condition is attached. Strictly defaults to loopback (`127.0.0.1/32, ::1/128`) when unset.
+   * Never applies to non-owner tickets.
+   */
+  readonly ownerDefaultCidrs?: readonly string[];
   /** Optional server-level CIDR ceiling applied on top of ticket conditions. */
   readonly serverAllowedCidrs?: readonly string[];
   /** Optional server-level port ceiling applied on top of ticket conditions. */
@@ -311,10 +317,18 @@ export async function handleTcpForwardChannel(
   }
 
   // 2. Target address SSRF & DNS-rebinding jail validation (returns pinned IP)
+  const effectiveConditions =
+    admit.claims.is_owner === true &&
+    (!admit.conditions.allowed_cidrs || admit.conditions.allowed_cidrs.length === 0) &&
+    options.ownerDefaultCidrs &&
+    options.ownerDefaultCidrs.length > 0
+      ? { ...admit.conditions, allowed_cidrs: [...options.ownerDefaultCidrs] }
+      : admit.conditions;
+
   const verdict = await validateTargetWithCeilings(
     req.targetHost,
     req.targetPort,
-    admit.conditions,
+    effectiveConditions,
     options,
   );
   if (!verdict.ok) {

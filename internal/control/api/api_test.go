@@ -70,6 +70,7 @@ func newTestEnvWithOptions(t *testing.T, opts testEnvOptions) *testEnv {
 		}
 		// Clean core tables for isolated test runs on shared postgres test DB.
 		for _, tbl := range []string{
+			"policy_capabilities",
 			"webhook_deliveries",
 			"webhook_subscriptions",
 			"auth_preauth_keys",

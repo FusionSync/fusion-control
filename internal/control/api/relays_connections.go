@@ -160,6 +160,19 @@ func (s *Server) handleDeleteRelay(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"ok": true})
 }
 
+func (s *Server) handleProbeRelay(c *gin.Context) {
+	id, ok := parseUUIDParam(c, "id")
+	if !ok {
+		return
+	}
+	res, err := s.deps.ICE.Probe(c.Request.Context(), id)
+	if err != nil {
+		mapDomainErr(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, res)
+}
+
 // -----------------------------------------------------------------------------
 // 5. Connections (/v1/connections — Real Connection Audit)
 // -----------------------------------------------------------------------------
@@ -210,6 +223,41 @@ func (s *Server) handleListConnections(c *gin.Context) {
 		"connections": records,
 		"total":       total,
 	})
+}
+
+func (s *Server) handleConnectionsSummary(c *gin.Context) {
+	p := mustPrincipal(c)
+	f := mesh.ConnectionFilter{}
+	if raw := strings.TrimSpace(c.Query("node_id")); raw != "" {
+		uid, err := uuid.Parse(raw)
+		if err != nil {
+			writeErr(c, http.StatusBadRequest, "bad_request", "invalid node_id uuid")
+			return
+		}
+		f.NodeID = &uid
+	}
+	if raw := strings.TrimSpace(c.Query("from")); raw != "" {
+		t, err := time.Parse(time.RFC3339, raw)
+		if err != nil {
+			writeErr(c, http.StatusBadRequest, "bad_request", "invalid from RFC3339 timestamp")
+			return
+		}
+		f.From = &t
+	}
+	if raw := strings.TrimSpace(c.Query("to")); raw != "" {
+		t, err := time.Parse(time.RFC3339, raw)
+		if err != nil {
+			writeErr(c, http.StatusBadRequest, "bad_request", "invalid to RFC3339 timestamp")
+			return
+		}
+		f.To = &t
+	}
+	summary, err := s.deps.Mesh.SummarizeConnections(c.Request.Context(), p, f)
+	if err != nil {
+		mapDomainErr(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, summary)
 }
 
 type reportConnectionRequest struct {

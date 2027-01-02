@@ -80,6 +80,7 @@ type ExternalAuthConfig struct {
 type AuthConfig struct {
 	JWTSecretFile      string
 	JWTSecret          string
+	TicketKeyFile      string
 	TokenTTL           time.Duration
 	RefreshTokenTTL    time.Duration
 	RelayCipherKeyFile string
@@ -159,6 +160,7 @@ func fromInternalConfig(c config.Config) Config {
 		Auth: AuthConfig{
 			JWTSecretFile:      c.Auth.JWTSecretFile,
 			JWTSecret:          c.Auth.JWTSecret,
+			TicketKeyFile:      c.Auth.TicketKeyFile,
 			TokenTTL:           c.Auth.TokenTTL,
 			RefreshTokenTTL:    c.Auth.RefreshTokenTTL,
 			RelayCipherKeyFile: c.Auth.RelayCipherKeyFile,
@@ -308,6 +310,7 @@ func toInternalConfig(c Config) config.Config {
 		Auth: config.AuthConfig{
 			JWTSecretFile:      c.Auth.JWTSecretFile,
 			JWTSecret:          c.Auth.JWTSecret,
+			TicketKeyFile:      c.Auth.TicketKeyFile,
 			TokenTTL:           c.Auth.TokenTTL,
 			RefreshTokenTTL:    c.Auth.RefreshTokenTTL,
 			RelayCipherKeyFile: c.Auth.RelayCipherKeyFile,

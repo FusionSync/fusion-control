@@ -1,10 +1,12 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
   Alert,
+  Autocomplete,
   Button,
   Divider,
   Group,
   Modal,
+  NumberInput,
   Select,
   Stack,
   Switch,
@@ -88,6 +90,9 @@ export function PolicyRuleModal({
   const [pathsInput, setPathsInput] = useState<string>('');
   const [readOnly, setReadOnly] = useState<boolean>(false);
   const [sessionId, setSessionId] = useState<string>('');
+  const [allowedCidrsInput, setAllowedCidrsInput] = useState<string>('');
+  const [allowedPortsInput, setAllowedPortsInput] = useState<string>('');
+  const [maxConnections, setMaxConnections] = useState<string | number>('');
   const [expiresAtLocal, setExpiresAtLocal] = useState<string>('');
   const [reason, setReason] = useState<string>('');
   const [submitting, setSubmitting] = useState(false);
@@ -114,6 +119,22 @@ export function PolicyRuleModal({
       setPathsInput(paths);
       setReadOnly(cond.readonly === true);
       setSessionId(typeof cond.session_id === 'string' ? cond.session_id : '');
+      const cidrs = Array.isArray(cond.allowed_cidrs)
+        ? cond.allowed_cidrs.filter((c): c is string => typeof c === 'string').join(', ')
+        : '';
+      setAllowedCidrsInput(cidrs);
+      const ports = Array.isArray(cond.allowed_ports)
+        ? cond.allowed_ports
+            .map((p) => (typeof p === 'string' || typeof p === 'number' ? String(p) : ''))
+            .filter(Boolean)
+            .join(', ')
+        : '';
+      setAllowedPortsInput(ports);
+      setMaxConnections(
+        typeof cond.max_connections === 'number' && cond.max_connections > 0
+          ? cond.max_connections
+          : '',
+      );
       setExpiresAtLocal(toDatetimeLocalValue(editingRule.expiresAt));
       const existingReason = editingRule.extra?.reason;
       setReason(typeof existingReason === 'string' ? existingReason : '');
@@ -133,62 +154,65 @@ export function PolicyRuleModal({
     setPathsInput('');
     setReadOnly(false);
     setSessionId('');
+    setAllowedCidrsInput('');
+    setAllowedPortsInput('');
+    setMaxConnections('');
     setExpiresAtLocal('');
     setReason('');
   }, [opened, editingRule, prefill, isAdmin, capabilities]);
 
-  const domainOptions = useMemo(() => {
-    const opts = capabilities.map((d) => ({
-      value: d.domain,
-      label: d.description ? `${d.domain} — ${d.description}` : d.domain,
-    }));
+  const domainSuggestions = useMemo(() => {
+    const vals = new Set<string>(capabilities.map((d) => d.domain));
     if (isAdmin) {
-      opts.push({ value: '*', label: t('policies.modal.allDomainsOpt') });
+      vals.add('*');
     }
-    if (domain && !opts.some((o) => o.value === domain)) {
-      opts.push({ value: domain, label: domain });
+    if (domain.trim()) {
+      vals.add(domain.trim());
     }
-    return opts;
-  }, [capabilities, isAdmin, domain, t]);
+    return Array.from(vals);
+  }, [capabilities, isAdmin, domain]);
 
   const selectedDomainDef = useMemo(
-    () => capabilities.find((d) => d.domain === domain),
+    () => capabilities.find((d) => d.domain === domain.trim()),
     [capabilities, domain],
   );
 
-  const actionOptions = useMemo(() => {
-    if (!selectedDomainDef) {
-      const fallback = [{ value: '*', label: t('policies.modal.allActionsOpt') }];
-      if (action && action !== '*') {
-        fallback.push({ value: action, label: action });
+  const actionSuggestions = useMemo(() => {
+    const vals = new Set<string>();
+    if (selectedDomainDef) {
+      for (const c of selectedDomainDef.capabilities) {
+        vals.add(c.action);
       }
-      return fallback;
+    } else {
+      vals.add('*');
     }
-    const opts = selectedDomainDef.capabilities.map((c) => {
-      const desc = c.label && c.label !== c.action ? `${c.label} (${c.description || c.action})` : c.description;
-      return {
-        value: c.action,
-        label: desc ? `${c.action} — ${desc}` : c.action,
-      };
-    });
-    if (action && !opts.some((o) => o.value === action)) {
-      opts.push({ value: action, label: action });
+    if (action.trim()) {
+      vals.add(action.trim());
     }
-    return opts;
-  }, [selectedDomainDef, action, t]);
+    return Array.from(vals);
+  }, [selectedDomainDef, action]);
 
   const selectedCapabilityDef = useMemo(
-    () => selectedDomainDef?.capabilities.find((c) => c.action === action),
+    () => selectedDomainDef?.capabilities.find((c) => c.action === action.trim()),
     [selectedDomainDef, action],
   );
 
-  const supportedConditions = selectedCapabilityDef?.conditions ?? [];
+  const supportedConditions = useMemo(() => {
+    const set = new Set<string>(selectedCapabilityDef?.conditions ?? []);
+    if (domain.trim() === 'tunnel') {
+      set.add('allowed_cidrs');
+      set.add('allowed_ports');
+      set.add('max_connections');
+    }
+    return Array.from(set);
+  }, [selectedCapabilityDef, domain]);
 
-  const handleDomainChange = (val: string | null) => {
-    if (!val) return;
+  const handleDomainChange = (val: string) => {
     setDomain(val);
-    const def = capabilities.find((d) => d.domain === val);
-    setAction(def?.capabilities[0]?.action ?? '*');
+    const def = capabilities.find((d) => d.domain === val.trim());
+    if (def && def.capabilities.length > 0 && !def.capabilities.some((c) => c.action === action)) {
+      setAction(def.capabilities[0].action);
+    }
   };
 
   const handleSubjectTypeChange = (val: string | null) => {
@@ -269,6 +293,32 @@ export function PolicyRuleModal({
     }
     if (supportedConditions.includes('session_id') && sessionId.trim()) {
       conditions.session_id = sessionId.trim();
+    }
+    if (supportedConditions.includes('allowed_cidrs') && allowedCidrsInput.trim()) {
+      const parsedCidrs = allowedCidrsInput
+        .split(/[\n,]/)
+        .map((c) => c.trim())
+        .filter(Boolean);
+      if (parsedCidrs.length > 0) {
+        conditions.allowed_cidrs = parsedCidrs;
+      }
+    }
+    if (supportedConditions.includes('allowed_ports') && allowedPortsInput.trim()) {
+      const parsedPorts = allowedPortsInput
+        .split(/[\n,]/)
+        .map((p) => p.trim())
+        .filter(Boolean);
+      if (parsedPorts.length > 0) {
+        conditions.allowed_ports = parsedPorts;
+      }
+    }
+    if (
+      supportedConditions.includes('max_connections') &&
+      typeof maxConnections === 'number' &&
+      Number.isInteger(maxConnections) &&
+      maxConnections > 0
+    ) {
+      conditions.max_connections = maxConnections;
     }
 
     let expiresAt: string | null = null;
@@ -380,19 +430,21 @@ export function PolicyRuleModal({
           </Group>
 
           <Group grow>
-            <Select
+            <Autocomplete
               label={t('policies.modal.domain')}
+              placeholder={t('policies.modal.domainPlaceholder')}
               value={domain}
               onChange={handleDomainChange}
-              data={domainOptions}
-              searchable
+              data={domainSuggestions}
+              required
             />
-            <Select
+            <Autocomplete
               label={t('policies.modal.action')}
+              placeholder={t('policies.modal.actionPlaceholder')}
               value={action}
-              onChange={(v) => v && setAction(v)}
-              data={actionOptions}
-              searchable
+              onChange={setAction}
+              data={actionSuggestions}
+              required
             />
           </Group>
 
@@ -501,6 +553,41 @@ export function PolicyRuleModal({
                   />
                 )}
               </Group>
+              {supportedConditions.includes('allowed_cidrs') && (
+                <Textarea
+                  label={t('policies.modal.allowedCidrs')}
+                  description={t('policies.modal.allowedCidrsDesc')}
+                  placeholder="127.0.0.1/32, ::1/128"
+                  minRows={2}
+                  value={allowedCidrsInput}
+                  onChange={(e) => setAllowedCidrsInput(e.currentTarget.value)}
+                />
+              )}
+              {(supportedConditions.includes('allowed_ports') ||
+                supportedConditions.includes('max_connections')) && (
+                <Group grow align="flex-start">
+                  {supportedConditions.includes('allowed_ports') && (
+                    <TextInput
+                      label={t('policies.modal.allowedPorts')}
+                      description={t('policies.modal.allowedPortsDesc')}
+                      placeholder="22, 8000-8090"
+                      value={allowedPortsInput}
+                      onChange={(e) => setAllowedPortsInput(e.currentTarget.value)}
+                    />
+                  )}
+                  {supportedConditions.includes('max_connections') && (
+                    <NumberInput
+                      label={t('policies.modal.maxConnections')}
+                      description={t('policies.modal.maxConnectionsDesc')}
+                      placeholder="4"
+                      min={1}
+                      allowDecimal={false}
+                      value={maxConnections}
+                      onChange={setMaxConnections}
+                    />
+                  )}
+                </Group>
+              )}
             </>
           )}
 

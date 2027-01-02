@@ -1,16 +1,25 @@
 package controlv1
 
-import "context"
+import (
+	"context"
+
+	"github.com/FusionSync/fusion-control/pkg/sdk/meshv1"
+)
 
 // Client is the northbound control-plane client contract of fusion-control.
 // Instance and Host methods require the optional compute module (FUSION_MODULE_COMPUTE=true).
 type Client interface {
 	Setup(ctx context.Context, username, password, displayName string) (AuthTokenResponse, error)
 	Login(ctx context.Context, username, password string) (AuthTokenResponse, error)
+	GetExternalUser(ctx context.Context, authProvider, authSubject string) (UserView, error)
 	ListNodes(ctx context.Context) ([]NodeView, error)
 	GetNode(ctx context.Context, nodeID string) (NodeView, error)
 	ArchiveNode(ctx context.Context, nodeID string) (NodeView, error)
+	MeshToken(ctx context.Context, terminalID string) (meshv1.TokenResponse, error)
 	ListRelays(ctx context.Context) ([]RelayView, error)
+	ProbeRelay(ctx context.Context, relayID string) (RelayProbeResponse, error)
+	GetConnectionsSummary(ctx context.Context, from, to string) (ConnectionSummaryView, error)
+	GetPolicyPublicKey(ctx context.Context) (PolicyPublicKeyResponse, error)
 	ListConsoleModules(ctx context.Context) ([]ConsoleModuleNav, error)
 
 	// Admin-only Webhook subscription & delivery APIs

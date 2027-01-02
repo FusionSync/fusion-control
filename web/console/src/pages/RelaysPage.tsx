@@ -23,10 +23,10 @@ import {
 } from '@mantine/core';
 import { modals } from '@mantine/modals';
 import { notifications } from '@mantine/notifications';
-import { AlertCircle, Pencil, Plus, RefreshCw, Trash2 } from 'lucide-react';
+import { Activity, AlertCircle, Pencil, Plus, RefreshCw, Trash2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { api } from '../api';
-import type { RelayAuthConfig, RelayKind, RelayView } from '../types';
+import type { RelayAuthConfig, RelayKind, RelayProbeResponse, RelayView } from '../types';
 import { getErrorMessage } from '../utils/format';
 
 function kindBadgeColor(kind: string): string {
@@ -46,6 +46,8 @@ export function RelaysPage() {
   const { t } = useTranslation();
   const [loading, setLoading] = useState(true);
   const [relays, setRelays] = useState<RelayView[]>([]);
+  const [probingId, setProbingId] = useState<string | null>(null);
+  const [probeResults, setProbeResults] = useState<Record<string, RelayProbeResponse>>({});
 
   const [relayModalOpen, setRelayModalOpen] = useState(false);
   const [editingRelay, setEditingRelay] = useState<RelayView | null>(null);
@@ -183,6 +185,35 @@ export function RelaysPage() {
     }
   };
 
+  const handleProbeRelay = async (relay: RelayView) => {
+    setProbingId(relay.id);
+    try {
+      const res = await api.probeRelay(relay.id);
+      setProbeResults((prev) => ({ ...prev, [relay.id]: res }));
+      if (res.healthy) {
+        notifications.show({
+          title: t('relays.toastProbeHealthy'),
+          message: t('relays.toastProbeHealthyMsg', { name: relay.name, ms: res.latencyMs }),
+          color: 'teal',
+        });
+      } else {
+        notifications.show({
+          title: t('relays.toastProbeUnhealthy'),
+          message: res.error || t('relays.toastProbeUnhealthyMsg', { name: relay.name }),
+          color: 'red',
+        });
+      }
+    } catch (err) {
+      notifications.show({
+        title: t('relays.toastProbeFailed'),
+        message: getErrorMessage(err),
+        color: 'red',
+      });
+    } finally {
+      setProbingId(null);
+    }
+  };
+
   const confirmDeleteRelay = (relay: RelayView) => {
     modals.openConfirmModal({
       title: t('relays.deleteConfirmTitle'),
@@ -259,8 +290,9 @@ export function RelaysPage() {
                 <Table.Th>{t('relays.colRegion')}</Table.Th>
                 <Table.Th>{t('relays.colWeight')}</Table.Th>
                 <Table.Th>{t('relays.colAuth')}</Table.Th>
+                <Table.Th>{t('relays.colHealth')}</Table.Th>
                 <Table.Th>{t('relays.colEnabled')}</Table.Th>
-                <Table.Th w={88}>{t('common.actions')}</Table.Th>
+                <Table.Th w={116}>{t('common.actions')}</Table.Th>
               </Table.Tr>
             </Table.Thead>
             <Table.Tbody>
@@ -295,6 +327,32 @@ export function RelaysPage() {
                     </Badge>
                   </Table.Td>
                   <Table.Td>
+                    {probeResults[relay.id] ? (
+                      <Tooltip
+                        label={
+                          probeResults[relay.id].error ||
+                          `${probeResults[relay.id].latencyMs} ms`
+                        }
+                      >
+                        <Badge
+                          size="xs"
+                          variant="light"
+                          color={probeResults[relay.id].healthy ? 'teal' : 'red'}
+                        >
+                          {probeResults[relay.id].healthy
+                            ? t('relays.probeHealthy', {
+                                ms: probeResults[relay.id].latencyMs,
+                              })
+                            : t('relays.probeUnhealthy')}
+                        </Badge>
+                      </Tooltip>
+                    ) : (
+                      <Text size="xs" c="#94a3b8">
+                        -
+                      </Text>
+                    )}
+                  </Table.Td>
+                  <Table.Td>
                     <Switch
                       size="xs"
                       checked={relay.enabled}
@@ -303,6 +361,17 @@ export function RelaysPage() {
                   </Table.Td>
                   <Table.Td>
                     <Group gap={4} wrap="nowrap">
+                      <Tooltip label={t('relays.probeTooltip')}>
+                        <ActionIcon
+                          variant="subtle"
+                          color="teal"
+                          size="sm"
+                          loading={probingId === relay.id}
+                          onClick={() => void handleProbeRelay(relay)}
+                        >
+                          <Activity size={13} />
+                        </ActionIcon>
+                      </Tooltip>
                       <Tooltip label={t('relays.editTooltip')}>
                         <ActionIcon
                           variant="subtle"

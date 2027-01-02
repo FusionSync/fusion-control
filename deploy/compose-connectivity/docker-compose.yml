@@ -48,25 +48,26 @@ services:
       - pipefail
       - -c
       - |
-        mkdir -p /run/fusion-secrets
+        mkdir -p /run/fusion-secrets /var/lib/fusion
         if [ ! -s /run/fusion-secrets/jwt-secret ]; then
           head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > /run/fusion-secrets/jwt-secret
         fi
         if [ ! -s /run/fusion-secrets/relay-key ]; then
           head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > /run/fusion-secrets/relay-key
         fi
-        chown -R 1000:1000 /run/fusion-secrets
-        chmod 0700 /run/fusion-secrets
+        chown -R 1000:1000 /run/fusion-secrets /var/lib/fusion
+        chmod 0700 /run/fusion-secrets /var/lib/fusion
         chmod 0600 /run/fusion-secrets/jwt-secret /run/fusion-secrets/relay-key
     volumes:
       - fusion-secrets:/run/fusion-secrets
+      - fusion-state:/var/lib/fusion
     restart: "no"
 
   fusion-control:
     build:
       context: ../..
       dockerfile: Dockerfile
-    image: "${FUSION_CONTROL_IMAGE:-ghcr.io/fusionsync/fusion-control:latest}"
+    image: "${FUSION_CONTROL_IMAGE:-fusion-control:local}"
     user: "1000:1000"
     read_only: true
     depends_on:
@@ -85,6 +86,7 @@ services:
       FUSION_CONTROL_REDIS_URL: "redis://redis:6379/0"
       FUSION_CONTROL_JWT_SECRET_FILE: "/run/fusion/secrets/jwt-secret"
       FUSION_CONTROL_RELAY_KEY_FILE: "/run/fusion/secrets/relay-key"
+      FUSION_CONTROL_TICKET_KEY_FILE: "/var/lib/fusion/ticket-signing-key.pem"
       FUSION_CONTROL_DERP_URLS: "${FUSION_CONTROL_DERP_URLS:-http://127.0.0.1:8080/derp}"
       FUSION_CONTROL_STUN_URLS: "${FUSION_CONTROL_STUN_URLS:-stun:127.0.0.1:3478}"
       FUSION_CONTROL_DERP_VERIFY_ENABLED: "${FUSION_CONTROL_DERP_VERIFY_ENABLED:-false}"
@@ -98,6 +100,7 @@ services:
       - /tmp:rw,nosuid,nodev,size=64m
     volumes:
       - fusion-secrets:/run/fusion/secrets:ro
+      - fusion-state:/var/lib/fusion
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/readyz >/dev/null || exit 1"]
       interval: 10s
@@ -107,13 +110,16 @@ services:
     restart: unless-stopped
 
   derper:
-    image: "${DERPER_IMAGE:-ghcr.io/tailscale/derper:latest}"
+    build:
+      context: .
+      dockerfile: Dockerfile.derper
+    image: "${DERPER_IMAGE:-fusion-derper:local}"
     depends_on:
       fusion-control:
         condition: service_healthy
     command:
-      - -a=
-      - -http-port=8081
+      - -a=:8081
+      - -http-port=-1
       - -stun=true
       - -stun-port=3478
       - -verify-clients=false
@@ -147,4 +153,6 @@ volumes:
   fusion-redisdata:
     driver: local
   fusion-secrets:
+    driver: local
+  fusion-state:
     driver: local

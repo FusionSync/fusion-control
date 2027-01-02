@@ -54,6 +54,7 @@ type Server struct {
 	deps     Deps
 	engine   *gin.Engine
 	validate *validator.Validate
+	metrics  *apiMetrics
 
 	v1Group     *gin.RouterGroup
 	authedGroup *gin.RouterGroup
@@ -80,9 +81,11 @@ func NewServer(deps Deps) *Server {
 		deps:          deps,
 		engine:        r,
 		validate:      validator.New(),
+		metrics:       newAPIMetrics(),
 		extHandlers:   make(map[string]http.Handler),
 		ownerCheckers: make(map[string]ResourceOwnerChecker),
 	}
+	r.Use(s.metricsMiddleware())
 
 	s.registerRoutes()
 	return s
@@ -209,6 +212,7 @@ func (s *Server) registerRoutes() {
 		}
 		c.JSON(http.StatusOK, gin.H{"status": "ready"})
 	})
+	s.engine.GET(controlv1.RouteMetrics, s.handleMetrics)
 
 	// Optional Tailscale derper --verify-client-url endpoint (gated by config flag).
 	s.engine.POST(controlv1.RouteDERPVerify, s.handleDERPVerify)
@@ -258,10 +262,11 @@ func (s *Server) registerRoutes() {
 		// 2. Users
 		authed.GET("/users", s.requireAdmin(), s.handleListUsers)
 		authed.POST("/users", s.requireAdmin(), s.handleCreateUser)
+		authed.GET("/users/external", s.requireAdmin(), s.handleGetExternalUser)
+		authed.PUT("/users/external", s.requireAdmin(), s.handleUpsertExternalUser)
 		authed.GET("/users/:id", s.handleGetUser)
 		authed.PATCH("/users/:id", s.handleUpdateUser)
 		authed.POST("/users/:id/reset-password", s.requireAdmin(), s.handleResetPassword)
-		authed.PUT("/users/external", s.requireAdmin(), s.handleUpsertExternalUser)
 
 		// 3. Nodes & Pairing
 		authed.POST("/pair/start", s.handlePairStart)
@@ -276,9 +281,11 @@ func (s *Server) registerRoutes() {
 		authed.POST("/relays", s.requireAdmin(), s.handleCreateRelay)
 		authed.PATCH("/relays/:id", s.requireAdmin(), s.handleUpdateRelay)
 		authed.DELETE("/relays/:id", s.requireAdmin(), s.handleDeleteRelay)
+		authed.POST("/relays/:id/probe", s.requireAdmin(), s.handleProbeRelay)
 
 		// 5. Connections (real partitioned audit)
 		authed.GET("/connections", s.handleListConnections)
+		authed.GET("/connections/summary", s.handleConnectionsSummary)
 		authed.POST("/connections/report", s.handleReportConnection)
 
 		// 6. Extensible Policy Center
@@ -288,6 +295,7 @@ func (s *Server) registerRoutes() {
 		authed.DELETE("/policies/:id", s.handleDeletePolicy)
 		authed.GET("/policy/capabilities", s.handleListCapabilities)
 		authed.POST("/policy/capabilities", s.requireAdmin(), s.handleRegisterCapabilities)
+		authed.GET("/policy/public-key", s.handleGetPolicyPublicKey)
 		authed.POST("/policy/ticket", s.handleIssuePolicyTicket)
 		authed.POST("/policy/tickets", s.handleIssuePolicyTicket)
 

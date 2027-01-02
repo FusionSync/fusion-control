@@ -88,6 +88,7 @@ export interface Socks5ServerOptions {
   readonly guard: ChannelTicketGuard;
   readonly resolver?: DnsResolver;
   readonly allowDangerousRanges?: boolean;
+  readonly ownerDefaultCidrs?: readonly string[];
   readonly serverAllowedCidrs?: readonly string[];
   readonly serverAllowedPorts?: readonly (string | number)[];
   readonly handshakeTimeoutMs?: number;
@@ -300,10 +301,18 @@ export async function handleSocks5Channel(
   }
 
   // 2. Resolve remotely (if Domain) and validate ALL resolved IPs via TargetAddressJail
+  const effectiveConditions =
+    admit.claims.is_owner === true &&
+    (!admit.conditions.allowed_cidrs || admit.conditions.allowed_cidrs.length === 0) &&
+    options.ownerDefaultCidrs &&
+    options.ownerDefaultCidrs.length > 0
+      ? { ...admit.conditions, allowed_cidrs: [...options.ownerDefaultCidrs] }
+      : admit.conditions;
+
   const verdict = await validateTargetWithCeilings(
     req.targetHost,
     req.targetPort,
-    admit.conditions,
+    effectiveConditions,
     options,
   );
   if (!verdict.ok) {

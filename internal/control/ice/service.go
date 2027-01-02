@@ -100,30 +100,58 @@ func isValidRelayKind(kind string) bool {
 }
 
 // SeedFromEnv idempotently seeds startup DERP, STUN, and TURN URLs into relay_endpoints.
+// When a seeded slot (e.g. seed-derp-1) already exists with a previous URL (such as the
+// default loopback URL) and the configured URL changes on restart, the seeded record is
+// updated in place rather than leaving a stale duplicate behind.
 func (s *Service) SeedFromEnv(ctx context.Context, derpURLs, stunURLs, turnURLs []string, turnSecret string) error {
+	upsertSeed := func(seedName, kind, ep string, weight int, authCfg *RelayAuthConfig) error {
+		var byEndpoint store.RelayEndpoint
+		if err := s.db.WithContext(ctx).Where("endpoint = ?", ep).First(&byEndpoint).Error; err == nil {
+			return nil
+		}
+		var byName store.RelayEndpoint
+		if err := s.db.WithContext(ctx).Where("name = ? AND kind = ?", seedName, kind).First(&byName).Error; err == nil {
+			updates := map[string]any{
+				"endpoint":   ep,
+				"weight":     weight,
+				"updated_at": s.clk.Now().UTC(),
+			}
+			if authCfg != nil {
+				raw, err := json.Marshal(authCfg)
+				if err != nil {
+					return err
+				}
+				enc, err := s.cipher.Encrypt(raw)
+				if err != nil {
+					return err
+				}
+				updates["auth_config"] = enc
+			}
+			return s.db.WithContext(ctx).Model(&byName).Updates(updates).Error
+		}
+		en := true
+		_, err := s.Create(ctx, nil, CreateInput{
+			Name:       seedName,
+			Kind:       kind,
+			Endpoint:   ep,
+			Region:     "default",
+			AuthConfig: authCfg,
+			Weight:     &weight,
+			Enabled:    &en,
+		})
+		return err
+	}
+
 	for i, raw := range derpURLs {
 		ep := strings.TrimSpace(raw)
 		if ep == "" {
-			continue
-		}
-		var existing store.RelayEndpoint
-		if err := s.db.WithContext(ctx).Where("endpoint = ?", ep).First(&existing).Error; err == nil {
 			continue
 		}
 		w := 200 - i
 		if w < 1 {
 			w = 1
 		}
-		en := true
-		_, err := s.Create(ctx, nil, CreateInput{
-			Name:     fmt.Sprintf("seed-derp-%d", i+1),
-			Kind:     store.RelayKindDERP,
-			Endpoint: ep,
-			Region:   "default",
-			Weight:   &w,
-			Enabled:  &en,
-		})
-		if err != nil {
+		if err := upsertSeed(fmt.Sprintf("seed-derp-%d", i+1), store.RelayKindDERP, ep, w, nil); err != nil {
 			return err
 		}
 	}
@@ -132,24 +160,11 @@ func (s *Service) SeedFromEnv(ctx context.Context, derpURLs, stunURLs, turnURLs 
 		if ep == "" {
 			continue
 		}
-		var existing store.RelayEndpoint
-		if err := s.db.WithContext(ctx).Where("endpoint = ?", ep).First(&existing).Error; err == nil {
-			continue
-		}
 		w := 100 - i
 		if w < 1 {
 			w = 1
 		}
-		en := true
-		_, err := s.Create(ctx, nil, CreateInput{
-			Name:     fmt.Sprintf("seed-stun-%d", i+1),
-			Kind:     store.RelayKindSTUN,
-			Endpoint: ep,
-			Region:   "default",
-			Weight:   &w,
-			Enabled:  &en,
-		})
-		if err != nil {
+		if err := upsertSeed(fmt.Sprintf("seed-stun-%d", i+1), store.RelayKindSTUN, ep, w, nil); err != nil {
 			return err
 		}
 	}
@@ -169,29 +184,27 @@ func (s *Service) SeedFromEnv(ctx context.Context, derpURLs, stunURLs, turnURLs 
 		} else if strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://") {
 			kind = store.RelayKindDERP
 		}
-		var existing store.RelayEndpoint
-		if err := s.db.WithContext(ctx).Where("endpoint = ?", ep).First(&existing).Error; err == nil {
-			continue
-		}
 		w := 100 - i
 		if w < 1 {
 			w = 1
 		}
-		en := true
-		_, err := s.Create(ctx, nil, CreateInput{
-			Name:       fmt.Sprintf("seed-%s-%d", kind, i+1),
-			Kind:       kind,
-			Endpoint:   ep,
-			Region:     "default",
-			AuthConfig: authCfg,
-			Weight:     &w,
-			Enabled:    &en,
-		})
-		if err != nil {
+		if err := upsertSeed(fmt.Sprintf("seed-%s-%d", kind, i+1), kind, ep, w, authCfg); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// Get fetches one relay endpoint by UUID.
+func (s *Service) Get(ctx context.Context, id uuid.UUID) (store.RelayEndpoint, error) {
+	var rec store.RelayEndpoint
+	if err := s.db.WithContext(ctx).First(&rec, "id = ?", id).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return store.RelayEndpoint{}, ErrRelayNotFound
+		}
+		return store.RelayEndpoint{}, err
+	}
+	return rec, nil
 }
 
 // Create inserts a new relay_endpoints row with AES-256-GCM encrypted auth_config.

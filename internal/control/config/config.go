@@ -66,10 +66,11 @@ type ExternalAuthConfig struct {
 }
 
 // AuthConfig configures standalone JWT signing, refresh tokens, external auth exchange,
-// optional static API keys, and relay encryption.
+// optional static API keys, persistent Ed25519 ticket signing key, and relay encryption.
 type AuthConfig struct {
 	JWTSecretFile      string
 	JWTSecret          string
+	TicketKeyFile      string        // FUSION_CONTROL_TICKET_KEY_FILE
 	TokenTTL           time.Duration // FUSION_ACCESS_TOKEN_TTL (default 2h)
 	RefreshTokenTTL    time.Duration // FUSION_REFRESH_TOKEN_TTL (default 336h)
 	RelayCipherKeyFile string

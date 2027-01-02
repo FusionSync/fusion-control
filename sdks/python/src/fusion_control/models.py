@@ -189,6 +189,20 @@ class Node(FusionModel):
         return {} if value is None else value
 
 
+class MeshControlPlane(FusionModel):
+    """WebSocket signaling channel credentials returned by /v1/mesh/devicenet/token or /register."""
+
+    websocket_url: str
+    token: str
+    expires_at: datetime
+
+
+class MeshTokenResponse(FusionModel):
+    """Response from POST /v1/mesh/devicenet/token."""
+
+    control_plane: MeshControlPlane
+
+
 class MeshGrantedPolicySummary(FusionModel):
     """Active policy grant summary attached to a peer device listing."""
 
@@ -261,6 +275,15 @@ class RelayEndpoint(FusionModel):
         return {} if value is None else value
 
 
+class RelayProbeResult(FusionModel):
+    """Result from POST /v1/relays/{id}/probe."""
+
+    healthy: bool
+    latency_ms: int = Field(alias="latencyMs")
+    checked_at: datetime = Field(alias="checkedAt")
+    error: str = ""
+
+
 # ---------------------------------------------------------------------------
 # 5. Connections
 # ---------------------------------------------------------------------------
@@ -295,6 +318,20 @@ class ConnectionList(FusionModel):
     @classmethod
     def _coerce_connections(cls, value: Any) -> list[Any]:
         return [] if value is None else value
+
+
+class ConnectionSummary(FusionModel):
+    """Aggregated connection metrics returned by GET /v1/connections/summary."""
+
+    total_count: int = Field(alias="totalCount")
+    active_count: int = Field(alias="activeCount")
+    closed_count: int = Field(alias="closedCount")
+    rejected_count: int = Field(alias="rejectedCount")
+    direct_count: int = Field(alias="directCount")
+    relay_count: int = Field(alias="relayCount")
+    direct_rate: float = Field(alias="directRate")
+    relay_rate: float = Field(alias="relayRate")
+    avg_rtt_ms: float = Field(alias="avgRttMs")
 
 
 # ---------------------------------------------------------------------------
@@ -412,6 +449,14 @@ class PolicyTicket(FusionModel):
     ticket: str
     public_key: str = Field(alias="publicKey")
     claims: PolicyTicketClaims
+
+
+class PolicyPublicKey(FusionModel):
+    """Response from GET /v1/policy/public-key."""
+
+    public_key: str = Field(alias="publicKey")
+    key_id: str | None = Field(default=None, alias="keyId")
+    algorithm: str = "Ed25519"
 
 
 # ---------------------------------------------------------------------------

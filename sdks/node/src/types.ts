@@ -145,6 +145,10 @@ export interface CreatePreAuthKeyRequest {
   expires_in_seconds?: number;
   expires_at?: string | Date;
   user_id?: string;
+  external_id?: string;
+  subjectExternalId?: string;
+  auth_provider?: string;
+  authProvider?: string;
 }
 
 export interface PreAuthExchangeRequest {
@@ -223,6 +227,8 @@ export interface ListNodesFilter {
   status?: NodeStatus;
   ids?: string[] | string;
   ownerId?: string;
+  deviceNetId?: string;
+  terminalId?: string;
 }
 
 export interface UpdateNodeRequest {
@@ -281,13 +287,20 @@ export interface MeshRegisterRequest {
   extra?: Record<string, unknown>;
 }
 
+export interface MeshControlPlane {
+  websocket_url: string;
+  token: string;
+  expires_at: string;
+}
+
+export interface MeshTokenResponse {
+  control_plane: MeshControlPlane;
+}
+
 export interface MeshRegisterResponse {
   node_id?: string;
-  control_plane: {
-    websocket_url: string;
-    token: string;
-    expires_at: string;
-  };
+  policy_public_key?: string;
+  control_plane: MeshControlPlane;
   ice_servers: Array<{ urls: string[]; username?: string; credential?: string }>;
   relay_urls: string[];
   relay_services: Array<{ id: string; kind?: string; url?: string; region?: string; multiaddrs?: string[] }>;
@@ -388,6 +401,13 @@ export interface UpdateRelayRequest {
   extra?: Record<string, unknown>;
 }
 
+export interface RelayProbeResult {
+  healthy: boolean;
+  latencyMs: number;
+  checkedAt: string;
+  error?: string;
+}
+
 // ---------------------------------------------------------------------------
 // 5. Connections
 // ---------------------------------------------------------------------------
@@ -412,6 +432,24 @@ export interface ConnectionRecord {
 export interface ConnectionListResponse {
   connections: ConnectionRecord[];
   total: number;
+}
+
+export interface ConnectionSummary {
+  totalCount: number;
+  activeCount: number;
+  closedCount: number;
+  rejectedCount: number;
+  directCount: number;
+  relayCount: number;
+  directRate: number;
+  relayRate: number;
+  avgRttMs: number;
+}
+
+export interface ConnectionSummaryFilter {
+  nodeId?: string;
+  from?: string | Date;
+  to?: string | Date;
 }
 
 export interface ListConnectionsFilter {
@@ -467,6 +505,8 @@ export interface ListPoliciesFilter {
   domain?: string;
   source?: PolicySource;
   subjectId?: string;
+  subjectExternalId?: string;
+  authProvider?: string;
   resourceType?: PolicyResourceType;
   resourceId?: string;
 }
@@ -474,8 +514,10 @@ export interface ListPoliciesFilter {
 export interface CreatePolicyRequest {
   source?: PolicySource;
   domain: string;
-  subjectType: PolicySubjectType;
-  subjectId: string;
+  subjectType?: PolicySubjectType;
+  subjectId?: string;
+  subjectExternalId?: string;
+  authProvider?: string;
   resourceType: PolicyResourceType;
   resourceId: string;
   action: string;
@@ -568,6 +610,12 @@ export interface PolicyTicket {
   ticket: string;
   publicKey: string;
   claims: PolicyTicketClaims;
+}
+
+export interface PolicyPublicKey {
+  publicKey: string;
+  keyId?: string;
+  algorithm: string;
 }
 
 // ---------------------------------------------------------------------------

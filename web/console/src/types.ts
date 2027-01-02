@@ -105,6 +105,25 @@ export interface RelayView {
   updatedAt: string;
 }
 
+export interface RelayProbeResponse {
+  healthy: boolean;
+  latencyMs: number;
+  checkedAt: string;
+  error?: string;
+}
+
+export interface ConnectionSummaryView {
+  totalCount: number;
+  activeCount: number;
+  closedCount: number;
+  rejectedCount: number;
+  directCount: number;
+  relayCount: number;
+  directRate: number;
+  relayRate: number;
+  avgRttMs: number;
+}
+
 export interface ConnectionRecordView {
   id: string;
   startedAt: string;

@@ -62,6 +62,7 @@ func cleanWebhookPostgresDB(t *testing.T, pgDSN string) {
 	}
 	defer db.Close()
 	for _, tbl := range []string{
+		"policy_capabilities",
 		"webhook_deliveries",
 		"webhook_subscriptions",
 		"auth_preauth_keys",

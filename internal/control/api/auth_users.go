@@ -253,11 +253,18 @@ func (s *Server) handleDeviceAuthApprove(c *gin.Context) {
 }
 
 type createPreAuthKeyRequest struct {
-	Label            string     `json:"label" validate:"max=128"`
-	Reusable         bool       `json:"reusable"`
-	ExpiresAt        *time.Time `json:"expires_at"`
-	ExpiresInSeconds int        `json:"expires_in_seconds"`
-	UserID           string     `json:"user_id"`
+	Label                  string     `json:"label" validate:"max=128"`
+	Reusable               bool       `json:"reusable"`
+	ExpiresAt              *time.Time `json:"expires_at"`
+	ExpiresInSeconds       int        `json:"expires_in_seconds"`
+	UserID                 string     `json:"user_id"`
+	UserIDCamel            string     `json:"userId"`
+	ExternalID             string     `json:"external_id"`
+	ExternalIDCamel        string     `json:"externalId"`
+	SubjectExternalID      string     `json:"subjectExternalId"`
+	SubjectExternalIDSnake string     `json:"subject_external_id"`
+	AuthProvider           string     `json:"auth_provider"`
+	AuthProviderCamel      string     `json:"authProvider"`
 }
 
 func (s *Server) handleCreatePreAuthKey(c *gin.Context) {
@@ -271,18 +278,36 @@ func (s *Server) handleCreatePreAuthKey(c *gin.Context) {
 		writeErr(c, http.StatusBadRequest, "validation_error", err.Error())
 		return
 	}
+
+	userIDStr := firstNonEmpty(req.UserID, req.UserIDCamel)
+	extID := firstNonEmpty(req.SubjectExternalID, req.SubjectExternalIDSnake, req.ExternalID, req.ExternalIDCamel)
+	authProv := firstNonEmpty(req.AuthProvider, req.AuthProviderCamel)
+
 	targetUserID := p.UserID
-	if trimmed := strings.TrimSpace(req.UserID); trimmed != "" {
-		uid, err := uuid.Parse(trimmed)
-		if err != nil {
-			writeLocalizedErr(c, http.StatusBadRequest, "bad_request", "err.invalid_uuid", map[string]any{"Param": "user_id"}, "invalid user_id")
-			return
+	if userIDStr != "" || extID != "" {
+		if extID != "" {
+			if !p.IsAdmin() {
+				writeLocalizedErr(c, http.StatusForbidden, "forbidden", "err.admin_required", nil, "admin role required to create keys for another user")
+				return
+			}
+			u, err := s.deps.Auth.ResolveDelegatedUser(c.Request.Context(), "", extID, authProv)
+			if err != nil {
+				mapDomainErr(c, err)
+				return
+			}
+			targetUserID = u.ID
+		} else {
+			uid, err := uuid.Parse(userIDStr)
+			if err != nil {
+				writeLocalizedErr(c, http.StatusBadRequest, "bad_request", "err.invalid_uuid", map[string]any{"Param": "user_id"}, "invalid user_id")
+				return
+			}
+			if uid != p.UserID && !p.IsAdmin() {
+				writeLocalizedErr(c, http.StatusForbidden, "forbidden", "err.admin_required", nil, "admin role required to create keys for another user")
+				return
+			}
+			targetUserID = uid
 		}
-		if uid != p.UserID && !p.IsAdmin() {
-			writeLocalizedErr(c, http.StatusForbidden, "forbidden", "err.admin_required", nil, "admin role required to create keys for another user")
-			return
-		}
-		targetUserID = uid
 	}
 
 	exp := req.ExpiresAt
@@ -297,6 +322,15 @@ func (s *Server) handleCreatePreAuthKey(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusCreated, created)
+}
+
+func firstNonEmpty(vals ...string) string {
+	for _, v := range vals {
+		if s := strings.TrimSpace(v); s != "" {
+			return s
+		}
+	}
+	return ""
 }
 
 func (s *Server) handleListPreAuthKeys(c *gin.Context) {
@@ -546,6 +580,25 @@ type upsertExternalUserRequest struct {
 	PlatformRole string         `json:"platformRole" validate:"omitempty,oneof=admin member"`
 	Status       string         `json:"status" validate:"omitempty,oneof=active disabled"`
 	Extra        map[string]any `json:"extra"`
+}
+
+func (s *Server) handleGetExternalUser(c *gin.Context) {
+	provider := firstNonEmpty(c.Query("auth_provider"), c.Query("authProvider"))
+	subject := firstNonEmpty(c.Query("auth_subject"), c.Query("authSubject"))
+	if provider == "" || subject == "" {
+		writeErr(c, http.StatusBadRequest, "validation_error", "auth_provider and auth_subject query parameters are required")
+		return
+	}
+	u, err := s.deps.Auth.GetExternalUser(c.Request.Context(), provider, subject)
+	if err != nil {
+		if errors.Is(err, auth.ErrUserNotFound) {
+			mapDomainErr(c, err)
+			return
+		}
+		writeErr(c, http.StatusBadRequest, "bad_request", err.Error())
+		return
+	}
+	c.JSON(http.StatusOK, u)
 }
 
 func (s *Server) handleUpsertExternalUser(c *gin.Context) {

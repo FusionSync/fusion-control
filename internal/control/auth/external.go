@@ -154,9 +154,14 @@ func (s *Service) ExchangeExternalToken(ctx context.Context, externalToken strin
 		return SessionBundle{}, err
 	}
 
-	role := store.PlatformRoleMember
-	if strings.EqualFold(strings.TrimSpace(ident.Role), store.PlatformRoleAdmin) {
+	// Pass empty role when the external token provides none so an existing user's
+	// platform_role is preserved (new users default to member inside UpsertExternalUser).
+	role := ""
+	switch strings.ToLower(strings.TrimSpace(ident.Role)) {
+	case store.PlatformRoleAdmin:
 		role = store.PlatformRoleAdmin
+	case store.PlatformRoleMember:
+		role = store.PlatformRoleMember
 	}
 	display := strings.TrimSpace(ident.DisplayName)
 	if display == "" {
@@ -182,6 +187,7 @@ func (s *Service) ExchangeExternalToken(ctx context.Context, externalToken strin
 		provider = "external"
 	}
 
+	// Pass empty status so a disabled external user NEVER self-reactivates on token exchange.
 	u, err := s.UpsertExternalUser(
 		ctx,
 		nil,
@@ -190,7 +196,7 @@ func (s *Service) ExchangeExternalToken(ctx context.Context, externalToken strin
 		ident.Username,
 		display,
 		role,
-		store.UserStatusActive,
+		"",
 		extra,
 	)
 	if err != nil {

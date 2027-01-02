@@ -9,6 +9,7 @@ import (
 const (
 	RouteHealthz = "/healthz"
 	RouteReadyz  = "/readyz"
+	RouteMetrics = "/metrics"
 
 	// 1. Auth
 	RouteAuthSetupStatus   = "/v1/auth/setup-status"
@@ -45,16 +46,19 @@ const (
 	// 4. Relays (DERP primary + STUN/TURN)
 	RouteRelays     = "/v1/relays"
 	RouteRelay      = "/v1/relays/{id}"
+	RouteRelayProbe = "/v1/relays/{id}/probe"
 	RouteDERPVerify = "/internal/derp/verify"
 
 	// 5. Connections
-	RouteConnections       = "/v1/connections"
-	RouteConnectionsReport = "/v1/connections/report"
+	RouteConnections        = "/v1/connections"
+	RouteConnectionsSummary = "/v1/connections/summary"
+	RouteConnectionsReport  = "/v1/connections/report"
 
 	// 6. Policies & Capabilities
 	RoutePolicies           = "/v1/policies"
 	RoutePolicy             = "/v1/policies/{id}"
 	RoutePolicyCapabilities = "/v1/policy/capabilities"
+	RoutePolicyPublicKey    = "/v1/policy/public-key"
 	RoutePolicyTicket       = "/v1/policy/ticket"
 	RoutePolicyTickets      = "/v1/policy/tickets"
 
@@ -169,6 +173,34 @@ type RelayView struct {
 	Extra         map[string]any `json:"extra,omitempty"`
 	CreatedAt     time.Time      `json:"createdAt"`
 	UpdatedAt     time.Time      `json:"updatedAt"`
+}
+
+// RelayProbeResponse reports a live health probe against a DERP, STUN, or TURN relay.
+type RelayProbeResponse struct {
+	Healthy   bool      `json:"healthy"`
+	LatencyMs int64     `json:"latencyMs"`
+	CheckedAt time.Time `json:"checkedAt"`
+	Error     string    `json:"error,omitempty"`
+}
+
+// ConnectionSummaryView summarizes connection_records metrics over an optional time range.
+type ConnectionSummaryView struct {
+	TotalCount    int64   `json:"totalCount"`
+	ActiveCount   int64   `json:"activeCount"`
+	ClosedCount   int64   `json:"closedCount"`
+	RejectedCount int64   `json:"rejectedCount"`
+	DirectCount   int64   `json:"directCount"`
+	RelayCount    int64   `json:"relayCount"`
+	DirectRate    float64 `json:"directRate"`
+	RelayRate     float64 `json:"relayRate"`
+	AvgRTTMs      float64 `json:"avgRttMs"`
+}
+
+// PolicyPublicKeyResponse returns the Ed25519 ticket verification public key for offline PEPs.
+type PolicyPublicKeyResponse struct {
+	PublicKey string `json:"publicKey"`
+	KeyID     string `json:"keyId,omitempty"`
+	Algorithm string `json:"algorithm"`
 }
 
 // DERPVerifyRequest matches Tailscale derper --verify-client-url POST payload.

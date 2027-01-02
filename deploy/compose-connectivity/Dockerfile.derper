@@ -1,0 +1,13 @@
+# Multi-stage build for the official Tailscale DERP + STUN relay binary.
+FROM golang:1.23-alpine AS builder
+
+RUN apk add --no-cache git ca-certificates
+RUN CGO_ENABLED=0 go install tailscale.com/cmd/derper@v1.78.3
+
+FROM alpine:3.21
+
+RUN apk add --no-cache ca-certificates
+COPY --from=builder /go/bin/derper /usr/local/bin/derper
+
+EXPOSE 8081/tcp 3478/udp
+ENTRYPOINT ["/usr/local/bin/derper"]

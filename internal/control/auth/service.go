@@ -98,8 +98,29 @@ type Service struct {
 	clk             clock.Clock
 	external        *externalVerifier
 
-	mu      sync.RWMutex
-	apiKeys map[string]uuid.UUID // static API key -> users.id
+	mu                  sync.RWMutex
+	apiKeys             map[string]uuid.UUID // static API key -> users.id
+	onUserDisabledHooks []func(ctx context.Context, userID uuid.UUID)
+}
+
+// OnUserDisabled registers a callback invoked whenever a user is transitioned to disabled.
+func (s *Service) OnUserDisabled(fn func(ctx context.Context, userID uuid.UUID)) {
+	if fn == nil {
+		return
+	}
+	s.mu.Lock()
+	s.onUserDisabledHooks = append(s.onUserDisabledHooks, fn)
+	s.mu.Unlock()
+}
+
+func (s *Service) handleUserDisabled(ctx context.Context, userID uuid.UUID) {
+	_ = s.RevokeAllUserSessions(ctx, userID)
+	s.mu.RLock()
+	hooks := append([]func(context.Context, uuid.UUID){}, s.onUserDisabledHooks...)
+	s.mu.RUnlock()
+	for _, fn := range hooks {
+		fn(ctx, userID)
+	}
 }
 
 // Config configures auth.Service.
@@ -351,31 +372,30 @@ func (s *Service) CreateLocalUser(ctx context.Context, actorID *uuid.UUID, usern
 
 // UpsertExternalUser idempotently maps (auth_provider, auth_subject) -> users.id.
 // External users MUST have password_hash = NULL.
+// On update of an existing user:
+//   - empty status preserves existing users.status (defaults to active on insert ONLY);
+//   - empty role preserves existing users.platform_role (defaults to member on insert ONLY);
+//   - incoming extra keys are merged into existing users.extra instead of wiping metadata.
 func (s *Service) UpsertExternalUser(ctx context.Context, actorID *uuid.UUID, provider, subject, username, displayName, role, status string, extra map[string]any) (store.User, error) {
 	provider = strings.TrimSpace(provider)
 	subject = strings.TrimSpace(subject)
+	role = strings.TrimSpace(role)
+	status = strings.TrimSpace(status)
 	if provider == "" || provider == store.AuthProviderLocal {
 		return store.User{}, errors.New("auth_provider must be non-empty and not 'local'")
 	}
 	if subject == "" {
 		return store.User{}, errors.New("auth_subject is required")
 	}
-	if role == "" {
-		role = store.PlatformRoleMember
+	if role != "" && role != store.PlatformRoleAdmin && role != store.PlatformRoleMember {
+		return store.User{}, fmt.Errorf("invalid platform_role %q", role)
 	}
-	if status == "" {
-		status = store.UserStatusActive
+	if status != "" && status != store.UserStatusActive && status != store.UserStatusDisabled {
+		return store.User{}, fmt.Errorf("invalid status %q", status)
 	}
 	var unamePtr *string
 	if trimmed := strings.TrimSpace(username); trimmed != "" {
 		unamePtr = &trimmed
-	}
-	var extraJSON datatypes.JSON
-	if len(extra) > 0 {
-		raw, _ := json.Marshal(extra)
-		extraJSON = datatypes.JSON(raw)
-	} else {
-		extraJSON = datatypes.JSON([]byte("{}"))
 	}
 
 	var existing store.User
@@ -383,11 +403,16 @@ func (s *Service) UpsertExternalUser(ctx context.Context, actorID *uuid.UUID, pr
 		Where("auth_provider = ? AND auth_subject = ?", provider, subject).
 		First(&existing).Error
 	if err == nil {
+		prevStatus := existing.Status
 		updates := map[string]any{
-			"platform_role": role,
-			"status":        status,
-			"updated_by":    actorID,
-			"updated_at":    s.clk.Now().UTC(),
+			"updated_by": actorID,
+			"updated_at": s.clk.Now().UTC(),
+		}
+		if role != "" {
+			updates["platform_role"] = role
+		}
+		if status != "" {
+			updates["status"] = status
 		}
 		if displayName != "" {
 			updates["display_name"] = displayName
@@ -396,7 +421,12 @@ func (s *Service) UpsertExternalUser(ctx context.Context, actorID *uuid.UUID, pr
 			updates["username"] = unamePtr
 		}
 		if len(extra) > 0 {
-			updates["extra"] = extraJSON
+			merged := existing.ExtraMap()
+			for k, v := range extra {
+				merged[k] = v
+			}
+			raw, _ := json.Marshal(merged)
+			updates["extra"] = datatypes.JSON(raw)
 		}
 		if uerr := s.db.WithContext(ctx).Model(&existing).Updates(updates).Error; uerr != nil {
 			return store.User{}, uerr
@@ -404,10 +434,27 @@ func (s *Service) UpsertExternalUser(ctx context.Context, actorID *uuid.UUID, pr
 		if ferr := s.db.WithContext(ctx).First(&existing, "id = ?", existing.ID).Error; ferr != nil {
 			return store.User{}, ferr
 		}
+		if existing.Status == store.UserStatusDisabled && (prevStatus != store.UserStatusDisabled || status == store.UserStatusDisabled) {
+			s.handleUserDisabled(ctx, existing.ID)
+		}
 		return existing, nil
 	}
 	if !errors.Is(err, gorm.ErrRecordNotFound) {
 		return store.User{}, err
+	}
+
+	if role == "" {
+		role = store.PlatformRoleMember
+	}
+	if status == "" {
+		status = store.UserStatusActive
+	}
+	var extraJSON datatypes.JSON
+	if len(extra) > 0 {
+		raw, _ := json.Marshal(extra)
+		extraJSON = datatypes.JSON(raw)
+	} else {
+		extraJSON = datatypes.JSON([]byte("{}"))
 	}
 
 	created := store.User{
@@ -428,6 +475,28 @@ func (s *Service) UpsertExternalUser(ctx context.Context, actorID *uuid.UUID, pr
 		return store.User{}, err
 	}
 	return created, nil
+}
+
+// GetExternalUser fetches an external shadow user by exact (auth_provider, auth_subject).
+func (s *Service) GetExternalUser(ctx context.Context, provider, subject string) (store.User, error) {
+	provider = strings.TrimSpace(provider)
+	subject = strings.TrimSpace(subject)
+	if provider == "" || provider == store.AuthProviderLocal {
+		return store.User{}, errors.New("auth_provider must be non-empty and not 'local'")
+	}
+	if subject == "" {
+		return store.User{}, errors.New("auth_subject is required")
+	}
+	var u store.User
+	if err := s.db.WithContext(ctx).
+		Where("auth_provider = ? AND auth_subject = ?", provider, subject).
+		First(&u).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return store.User{}, ErrUserNotFound
+		}
+		return store.User{}, err
+	}
+	return u, nil
 }
 
 // GetUser fetches a user by UUID.
@@ -494,11 +563,15 @@ func (s *Service) UpdateUser(ctx context.Context, actorID, targetID uuid.UUID, d
 		raw, _ := json.Marshal(extra)
 		updates["extra"] = datatypes.JSON(raw)
 	}
+	prevStatus := u.Status
 	if err := s.db.WithContext(ctx).Model(&u).Updates(updates).Error; err != nil {
 		return store.User{}, err
 	}
 	if err := s.db.WithContext(ctx).First(&u, "id = ?", targetID).Error; err != nil {
 		return store.User{}, err
+	}
+	if u.Status == store.UserStatusDisabled && (prevStatus != store.UserStatusDisabled || (status != nil && *status == store.UserStatusDisabled)) {
+		s.handleUserDisabled(ctx, u.ID)
 	}
 	return u, nil
 }

@@ -7,6 +7,7 @@ from typing import Any
 
 from fusion_control.models import (
     MeshDevice,
+    MeshTokenResponse,
     Node,
     NodeStatus,
     OkResponse,
@@ -25,6 +26,8 @@ def _list_nodes_params(
     status: NodeStatus | None,
     ids: Iterable[str] | str | None,
     owner_id: str | None,
+    device_net_id: str | None = None,
+    terminal_id: str | None = None,
 ) -> dict[str, str]:
     ids_param: str | None
     if ids is None:
@@ -33,7 +36,15 @@ def _list_nodes_params(
         ids_param = ids
     else:
         ids_param = ",".join(str(item).strip() for item in ids if str(item).strip())
-    return clean_params({"status": status, "ids": ids_param, "owner_id": owner_id})
+    return clean_params(
+        {
+            "status": status,
+            "ids": ids_param,
+            "owner_id": owner_id,
+            "device_net_id": device_net_id,
+            "terminal_id": terminal_id,
+        }
+    )
 
 
 def _update_node_payload(
@@ -97,13 +108,15 @@ class NodesResource(SyncResource):
         status: NodeStatus | None = None,
         ids: Iterable[str] | str | None = None,
         owner_id: str | None = None,
+        device_net_id: str | None = None,
+        terminal_id: str | None = None,
         accept_language: str | None = None,
     ) -> list[Node]:
-        """GET /v1/nodes — list visible nodes filtered by status, IDs, or owner."""
+        """GET /v1/nodes — list visible nodes filtered by status, IDs, owner, device_net_id, or terminal_id."""
         data = self._client._request(
             "GET",
             "/v1/nodes",
-            params=_list_nodes_params(status, ids, owner_id),
+            params=_list_nodes_params(status, ids, owner_id, device_net_id, terminal_id),
             accept_language=accept_language,
         )
         return [Node.model_validate(item) for item in (data.get("nodes") or [])]
@@ -286,6 +299,24 @@ class NodesResource(SyncResource):
         )
         return OkResponse.model_validate(data)
 
+    def mesh_token(
+        self,
+        terminal_id: str | None = None,
+        *,
+        accept_language: str | None = None,
+    ) -> MeshTokenResponse:
+        """POST /v1/mesh/devicenet/token — mint or refresh a signaling channel WebSocket token."""
+        payload: dict[str, Any] = {}
+        if terminal_id is not None:
+            payload["terminal_id"] = terminal_id
+        data = self._client._request(
+            "POST",
+            "/v1/mesh/devicenet/token",
+            json=payload,
+            accept_language=accept_language,
+        )
+        return MeshTokenResponse.model_validate(data)
+
     def list_mesh_devices(self, *, accept_language: str | None = None) -> list[MeshDevice]:
         """GET /v1/mesh/devicenet/devices — list own and policy-granted trusted peer devices."""
         data = self._client._request(
@@ -305,13 +336,15 @@ class AsyncNodesResource(AsyncResource):
         status: NodeStatus | None = None,
         ids: Iterable[str] | str | None = None,
         owner_id: str | None = None,
+        device_net_id: str | None = None,
+        terminal_id: str | None = None,
         accept_language: str | None = None,
     ) -> list[Node]:
-        """GET /v1/nodes — list visible nodes filtered by status, IDs, or owner."""
+        """GET /v1/nodes — list visible nodes filtered by status, IDs, owner, device_net_id, or terminal_id."""
         data = await self._client._request(
             "GET",
             "/v1/nodes",
-            params=_list_nodes_params(status, ids, owner_id),
+            params=_list_nodes_params(status, ids, owner_id, device_net_id, terminal_id),
             accept_language=accept_language,
         )
         return [Node.model_validate(item) for item in (data.get("nodes") or [])]
@@ -493,6 +526,24 @@ class AsyncNodesResource(AsyncResource):
             accept_language=accept_language,
         )
         return OkResponse.model_validate(data)
+
+    async def mesh_token(
+        self,
+        terminal_id: str | None = None,
+        *,
+        accept_language: str | None = None,
+    ) -> MeshTokenResponse:
+        """POST /v1/mesh/devicenet/token — mint or refresh a signaling channel WebSocket token."""
+        payload: dict[str, Any] = {}
+        if terminal_id is not None:
+            payload["terminal_id"] = terminal_id
+        data = await self._client._request(
+            "POST",
+            "/v1/mesh/devicenet/token",
+            json=payload,
+            accept_language=accept_language,
+        )
+        return MeshTokenResponse.model_validate(data)
 
     async def list_mesh_devices(self, *, accept_language: str | None = None) -> list[MeshDevice]:
         """GET /v1/mesh/devicenet/devices — list own and policy-granted trusted peer devices."""

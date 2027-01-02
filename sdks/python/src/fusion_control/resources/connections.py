@@ -9,6 +9,7 @@ from fusion_control.models import (
     ConnectionList,
     ConnectionRecord,
     ConnectionStatus,
+    ConnectionSummary,
     PathKind,
 )
 from fusion_control.resources._base import (
@@ -109,6 +110,23 @@ class ConnectionsResource(SyncResource):
         )
         return ConnectionList.model_validate(data)
 
+    def summary(
+        self,
+        *,
+        node_id: str | None = None,
+        from_time: datetime | str | None = None,
+        to_time: datetime | str | None = None,
+        accept_language: str | None = None,
+    ) -> ConnectionSummary:
+        """GET /v1/connections/summary — aggregate connection counts, direct/relay ratios, and average RTT."""
+        data = self._client._request(
+            "GET",
+            "/v1/connections/summary",
+            params=clean_params({"node_id": node_id, "from": from_time, "to": to_time}),
+            accept_language=accept_language,
+        )
+        return ConnectionSummary.model_validate(data)
+
     def report(
         self,
         *,
@@ -176,6 +194,23 @@ class AsyncConnectionsResource(AsyncResource):
             accept_language=accept_language,
         )
         return ConnectionList.model_validate(data)
+
+    async def summary(
+        self,
+        *,
+        node_id: str | None = None,
+        from_time: datetime | str | None = None,
+        to_time: datetime | str | None = None,
+        accept_language: str | None = None,
+    ) -> ConnectionSummary:
+        """GET /v1/connections/summary — aggregate connection counts, direct/relay ratios, and average RTT."""
+        data = await self._client._request(
+            "GET",
+            "/v1/connections/summary",
+            params=clean_params({"node_id": node_id, "from": from_time, "to": to_time}),
+            accept_language=accept_language,
+        )
+        return ConnectionSummary.model_validate(data)
 
     async def report(
         self,

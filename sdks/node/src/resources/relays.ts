@@ -4,6 +4,7 @@ import type {
   ListRelaysFilter,
   OkResponse,
   RelayEndpoint,
+  RelayProbeResult,
   RequestOptions,
   UpdateRelayRequest,
 } from '../types.js';
@@ -50,6 +51,14 @@ export class RelaysResource {
   delete(id: string, options?: RequestOptions): Promise<OkResponse> {
     return this.client.request<OkResponse>(`/v1/relays/${encodeURIComponent(id)}`, {
       method: 'DELETE',
+      options,
+    });
+  }
+
+  /** POST /v1/relays/:id/probe — run an active DERP/STUN/TURN health check (admin only). */
+  probe(id: string, options?: RequestOptions): Promise<RelayProbeResult> {
+    return this.client.request<RelayProbeResult>(`/v1/relays/${encodeURIComponent(id)}/probe`, {
+      method: 'POST',
       options,
     });
   }

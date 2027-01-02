@@ -119,6 +119,8 @@ export class FusionControlClient implements RequestExecutor {
   readonly relays: RelaysResource;
   readonly connections: ConnectionsResource;
   readonly policies: PoliciesResource;
+  /** Convenience alias for `policies` (e.g. `client.policy.getPublicKey()`). */
+  readonly policy: PoliciesResource;
   readonly webhooks: WebhooksResource;
   /** Optional compute module APIs (requires FUSION_MODULE_COMPUTE=true). */
   readonly instances: InstancesResource;
@@ -148,6 +150,7 @@ export class FusionControlClient implements RequestExecutor {
     this.relays = new RelaysResource(this);
     this.connections = new ConnectionsResource(this);
     this.policies = new PoliciesResource(this);
+    this.policy = this.policies;
     this.webhooks = new WebhooksResource(this);
     this.instances = new InstancesResource(this);
   }

@@ -21,7 +21,9 @@ import (
 func (s *Server) handleListNodes(c *gin.Context) {
 	p := mustPrincipal(c)
 	filter := mesh.ListNodesFilter{
-		Status: strings.TrimSpace(c.Query("status")),
+		Status:      strings.TrimSpace(c.Query("status")),
+		DeviceNetID: firstNonEmpty(c.Query("device_net_id"), c.Query("deviceNetId")),
+		TerminalID:  firstNonEmpty(c.Query("terminal_id"), c.Query("terminalId")),
 	}
 	if rawIDs := strings.TrimSpace(c.Query("ids")); rawIDs != "" {
 		for _, part := range strings.Split(rawIDs, ",") {
@@ -52,9 +54,27 @@ func (s *Server) handleListNodes(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"nodes": nodes})
 }
 
+// resolveNodeIDParam resolves a `:id` path parameter accepting UUID, device_net_id, or terminal_id.
+func (s *Server) resolveNodeIDParam(c *gin.Context, param string) (uuid.UUID, bool) {
+	raw := strings.TrimSpace(c.Param(param))
+	if raw == "" {
+		writeLocalizedErr(c, http.StatusBadRequest, "bad_request", "err.bad_request", nil, "node identifier is required")
+		return uuid.Nil, false
+	}
+	if uid, err := uuid.Parse(raw); err == nil {
+		return uid, true
+	}
+	n, err := s.deps.Mesh.ResolveNode(c.Request.Context(), raw)
+	if err != nil {
+		mapDomainErr(c, err)
+		return uuid.Nil, false
+	}
+	return n.ID, true
+}
+
 func (s *Server) handleGetNode(c *gin.Context) {
 	p := mustPrincipal(c)
-	id, ok := parseUUIDParam(c, "id")
+	id, ok := s.resolveNodeIDParam(c, "id")
 	if !ok {
 		return
 	}
@@ -78,7 +98,7 @@ type updateNodeRequest struct {
 
 func (s *Server) handleUpdateNode(c *gin.Context) {
 	p := mustPrincipal(c)
-	id, ok := parseUUIDParam(c, "id")
+	id, ok := s.resolveNodeIDParam(c, "id")
 	if !ok {
 		return
 	}
@@ -111,7 +131,7 @@ func (s *Server) handleUpdateNode(c *gin.Context) {
 
 func (s *Server) handleUpdateNodeAccess(c *gin.Context) {
 	p := mustPrincipal(c)
-	id, ok := parseUUIDParam(c, "id")
+	id, ok := s.resolveNodeIDParam(c, "id")
 	if !ok {
 		return
 	}
@@ -141,7 +161,7 @@ func (s *Server) handleUpdateNodeAccess(c *gin.Context) {
 
 func (s *Server) handleArchiveNode(c *gin.Context) {
 	p := mustPrincipal(c)
-	id, ok := parseUUIDParam(c, "id")
+	id, ok := s.resolveNodeIDParam(c, "id")
 	if !ok {
 		return
 	}
@@ -239,13 +259,19 @@ func (s *Server) handleMeshRegister(c *gin.Context) {
 		}
 	}
 
+	var policyPubKey string
+	if s.deps.Policy != nil && s.deps.Policy.Signer() != nil {
+		policyPubKey = s.deps.Policy.Signer().PublicKeyBase64()
+	}
+
 	c.JSON(http.StatusOK, meshv1.RegisterResponse{
-		NodeID:        node.ID.String(),
-		ControlPlane:  cp,
-		ICEServers:    iceServers,
-		RelayURLs:     relayURLs,
-		RelayServices: relayServices,
-		ConfigVersion: 1,
+		NodeID:          node.ID.String(),
+		PolicyPublicKey: policyPubKey,
+		ControlPlane:    cp,
+		ICEServers:      iceServers,
+		RelayURLs:       relayURLs,
+		RelayServices:   relayServices,
+		ConfigVersion:   1,
 	})
 }
 

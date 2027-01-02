@@ -2,6 +2,8 @@ import type { RequestExecutor } from '../client.js';
 import type {
   ConnectionListResponse,
   ConnectionRecord,
+  ConnectionSummary,
+  ConnectionSummaryFilter,
   ListConnectionsFilter,
   ReportConnectionRequest,
   RequestOptions,
@@ -41,6 +43,21 @@ export class ConnectionsResource {
       connections: res.connections ?? [],
       total: res.total ?? 0,
     };
+  }
+
+  /** GET /v1/connections/summary — aggregate connection counts, direct/relay ratios, and average RTT. */
+  summary(
+    filter?: ConnectionSummaryFilter,
+    options?: RequestOptions,
+  ): Promise<ConnectionSummary> {
+    return this.client.request<ConnectionSummary>('/v1/connections/summary', {
+      query: {
+        node_id: filter?.nodeId,
+        from: filter?.from,
+        to: filter?.to,
+      },
+      options,
+    });
   }
 
   /** POST /v1/connections/report */

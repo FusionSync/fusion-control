@@ -66,11 +66,22 @@ func (s *Service) BroadcastNodeAccessChanged(ctx context.Context, target store.N
 		}
 	}
 	// Notify active nodes belonging to any user holding policy rules referencing this node (or wildcard).
-	for _, peerNodeID := range s.findPolicySubjectNodeIDs(ctx, target.ID) {
+	peerNodeIDs, hasAnySubject := s.findPolicySubjectNodeIDs(ctx, target.ID)
+	now := s.clk.Now().UTC()
+	if hasAnySubject {
+		_ = s.hub.BroadcastAll(ctx, signal.Envelope{
+			From:      "control-plane",
+			To:        "*",
+			Kind:      SignalKindNodeAccessChanged,
+			Payload:   payload,
+			CreatedAt: now,
+		})
+		return
+	}
+	for _, peerNodeID := range peerNodeIDs {
 		recipients[peerNodeID] = struct{}{}
 	}
 
-	now := s.clk.Now().UTC()
 	for nodeID := range recipients {
 		_ = s.hub.Publish(ctx, nodeID, signal.Envelope{
 			From:      "control-plane",
@@ -112,6 +123,7 @@ func (s *Service) BroadcastPolicyRevocation(ctx context.Context, rule store.Poli
 
 	// 2. Resolve subject peer nodes.
 	subjectNodeIDs := map[uuid.UUID]struct{}{}
+	broadcastAll := rule.SubjectType == store.PolicySubjectAny
 	if rule.SubjectType == store.PolicySubjectUser {
 		if subjUUID, err := uuid.Parse(strings.TrimSpace(rule.SubjectID)); err == nil {
 			var subjNodes []store.Node
@@ -123,10 +135,6 @@ func (s *Service) BroadcastPolicyRevocation(ctx context.Context, rule store.Poli
 					subjectNodeIDs[sn.ID] = struct{}{}
 				}
 			}
-		}
-	} else if rule.SubjectType == store.PolicySubjectAny {
-		for _, id := range s.hub.ConnectedNodeIDs() {
-			subjectNodeIDs[id] = struct{}{}
 		}
 	}
 
@@ -145,6 +153,16 @@ func (s *Service) BroadcastPolicyRevocation(ctx context.Context, rule store.Poli
 			"resource_id":   rule.ResourceID,
 			"action":        rule.Action,
 		})
+		if broadcastAll {
+			_ = s.hub.BroadcastAll(ctx, signal.Envelope{
+				From:      "control-plane",
+				To:        "*",
+				Kind:      SignalKindPolicyRevoked,
+				Payload:   payload,
+				CreatedAt: now,
+			})
+			return
+		}
 		for sid := range subjectNodeIDs {
 			_ = s.hub.Publish(ctx, sid, signal.Envelope{
 				From:      "control-plane",
@@ -172,6 +190,16 @@ func (s *Service) BroadcastPolicyRevocation(ctx context.Context, rule store.Poli
 			"device_net_id":    tn.DeviceNetID,
 			"revocation_epoch": tn.RevocationEpoch,
 		})
+		if broadcastAll {
+			_ = s.hub.BroadcastAll(ctx, signal.Envelope{
+				From:      "control-plane",
+				To:        "*",
+				Kind:      SignalKindPolicyRevoked,
+				Payload:   payload,
+				CreatedAt: now,
+			})
+			continue
+		}
 		recipients := map[uuid.UUID]struct{}{
 			tn.ID: {},
 		}
@@ -190,7 +218,7 @@ func (s *Service) BroadcastPolicyRevocation(ctx context.Context, rule store.Poli
 	}
 }
 
-func (s *Service) findPolicySubjectNodeIDs(ctx context.Context, targetNodeID uuid.UUID) []uuid.UUID {
+func (s *Service) findPolicySubjectNodeIDs(ctx context.Context, targetNodeID uuid.UUID) ([]uuid.UUID, bool) {
 	now := s.clk.Now().UTC()
 	var rules []store.PolicyRule
 	if err := s.db.WithContext(ctx).
@@ -198,7 +226,7 @@ func (s *Service) findPolicySubjectNodeIDs(ctx context.Context, targetNodeID uui
 			store.PolicyResourceNode, targetNodeID.String()).
 		Where("expires_at IS NULL OR expires_at > ?", now).
 		Find(&rules).Error; err != nil {
-		return nil
+		return nil, false
 	}
 
 	seenUsers := map[uuid.UUID]struct{}{}
@@ -214,11 +242,6 @@ func (s *Service) findPolicySubjectNodeIDs(ctx context.Context, targetNodeID uui
 	}
 
 	outSet := map[uuid.UUID]struct{}{}
-	if includeAllConnected && s.hub != nil {
-		for _, id := range s.hub.ConnectedNodeIDs() {
-			outSet[id] = struct{}{}
-		}
-	}
 	if len(seenUsers) > 0 {
 		userIDs := make([]uuid.UUID, 0, len(seenUsers))
 		for uid := range seenUsers {
@@ -239,7 +262,7 @@ func (s *Service) findPolicySubjectNodeIDs(ctx context.Context, targetNodeID uui
 	for id := range outSet {
 		out = append(out, id)
 	}
-	return out
+	return out, includeAllConnected
 }
 
 func (s *Service) grantedPoliciesForPeer(ctx context.Context, subjectID, nodeID uuid.UUID) []meshv1.GrantedPolicySummary {

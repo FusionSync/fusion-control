@@ -7,6 +7,7 @@ import type {
   MeshReadyRequest,
   MeshRegisterRequest,
   MeshRegisterResponse,
+  MeshTokenResponse,
   Node,
   OkResponse,
   PairExchangeResponse,
@@ -27,6 +28,8 @@ export class NodesResource {
         status: filter?.status,
         ids,
         owner_id: filter?.ownerId,
+        device_net_id: filter?.deviceNetId,
+        terminal_id: filter?.terminalId,
       },
       options,
     });
@@ -141,6 +144,16 @@ export class NodesResource {
     return this.client.request<OkResponse>('/v1/mesh/devicenet/endpoints', {
       method: 'POST',
       body: input,
+      options,
+    });
+  }
+
+  /** POST /v1/mesh/devicenet/token — mint or refresh a signaling channel WebSocket token. */
+  meshToken(terminalId?: string, options?: RequestOptions): Promise<MeshTokenResponse> {
+    const body = terminalId ? { terminal_id: terminalId } : {};
+    return this.client.request<MeshTokenResponse>('/v1/mesh/devicenet/token', {
+      method: 'POST',
+      body,
       options,
     });
   }

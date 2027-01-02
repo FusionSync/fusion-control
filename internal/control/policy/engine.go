@@ -294,6 +294,93 @@ func (e *Engine) RegisterCapability(dc DomainCapabilities) error {
 	return e.registry.RegisterCapability(dc)
 }
 
+// RegisterAndPersistCapability registers a capability domain catalog in memory and persists it
+// to the `policy_capabilities` table so dynamically registered domains survive restarts and
+// multi-replica boots.
+func (e *Engine) RegisterAndPersistCapability(ctx context.Context, dc DomainCapabilities) (DomainCapabilities, error) {
+	if err := e.registry.RegisterCapability(dc); err != nil {
+		return DomainCapabilities{}, err
+	}
+	merged, _ := e.registry.Get(dc.Domain)
+	if e.db != nil {
+		capsRaw, err := json.Marshal(merged.Capabilities)
+		if err != nil {
+			return DomainCapabilities{}, err
+		}
+		now := e.clk.Now().UTC()
+		rec := store.PolicyCapabilityRecord{
+			Domain:           merged.Domain,
+			Description:      merged.Description,
+			CapabilitiesJSON: datatypes.JSON(capsRaw),
+			UpdatedAt:        now,
+		}
+		var existing store.PolicyCapabilityRecord
+		err = e.db.WithContext(ctx).First(&existing, "domain = ?", merged.Domain).Error
+		if err == nil {
+			if uerr := e.db.WithContext(ctx).Model(&existing).Updates(map[string]any{
+				"description":       rec.Description,
+				"capabilities_json": rec.CapabilitiesJSON,
+				"updated_at":        rec.UpdatedAt,
+			}).Error; uerr != nil {
+				return DomainCapabilities{}, uerr
+			}
+		} else if errors.Is(err, gorm.ErrRecordNotFound) {
+			if cerr := e.db.WithContext(ctx).Create(&rec).Error; cerr != nil {
+				return DomainCapabilities{}, cerr
+			}
+		} else {
+			return DomainCapabilities{}, err
+		}
+	}
+	return merged, nil
+}
+
+// LoadCapabilities loads all persisted dynamic policy domains from `policy_capabilities`
+// into the in-memory Registry (called on server startup).
+func (e *Engine) LoadCapabilities(ctx context.Context) error {
+	if e.db == nil {
+		return nil
+	}
+	var rows []store.PolicyCapabilityRecord
+	if err := e.db.WithContext(ctx).Order("domain ASC").Find(&rows).Error; err != nil {
+		return err
+	}
+	for _, r := range rows {
+		var caps []CapabilityDefinition
+		if err := json.Unmarshal(r.CapabilitiesJSON, &caps); err != nil || len(caps) == 0 {
+			continue
+		}
+		_ = e.registry.RegisterCapability(DomainCapabilities{
+			Domain:       r.Domain,
+			Description:  r.Description,
+			Capabilities: caps,
+		})
+	}
+	return nil
+}
+
+// FindByUniqueKey looks up an existing policy rule by its 7-column unique key.
+func (e *Engine) FindByUniqueKey(ctx context.Context, source, domain, subjectType, subjectID, resourceType, resourceID, action string) (store.PolicyRule, bool, error) {
+	var existing store.PolicyRule
+	err := e.db.WithContext(ctx).Where(
+		"source = ? AND domain = ? AND subject_type = ? AND subject_id = ? AND resource_type = ? AND resource_id = ? AND action = ?",
+		strings.TrimSpace(source),
+		strings.TrimSpace(domain),
+		strings.TrimSpace(subjectType),
+		strings.TrimSpace(subjectID),
+		strings.TrimSpace(resourceType),
+		strings.TrimSpace(resourceID),
+		strings.TrimSpace(action),
+	).First(&existing).Error
+	if err == nil {
+		return existing, true, nil
+	}
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return store.PolicyRule{}, false, nil
+	}
+	return store.PolicyRule{}, false, err
+}
+
 // Upsert idempotently creates or updates a policy rule using the 7-column unique key:
 // (source, domain, subject_type, subject_id, resource_type, resource_id, action).
 // Enforces that callerMaxSource >= input.Source (lower source cannot write higher source).

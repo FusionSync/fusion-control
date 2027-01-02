@@ -4,7 +4,13 @@ from __future__ import annotations
 
 from typing import Any
 
-from fusion_control.models import OkResponse, RelayAuthConfig, RelayEndpoint, RelayKind
+from fusion_control.models import (
+    OkResponse,
+    RelayAuthConfig,
+    RelayEndpoint,
+    RelayKind,
+    RelayProbeResult,
+)
 from fusion_control.resources._base import (
     AsyncResource,
     SyncResource,
@@ -151,6 +157,15 @@ class RelaysResource(SyncResource):
         )
         return OkResponse.model_validate(data)
 
+    def probe(self, relay_id: str, *, accept_language: str | None = None) -> RelayProbeResult:
+        """POST /v1/relays/{id}/probe — run an active DERP/STUN/TURN health check (admin only)."""
+        data = self._client._request(
+            "POST",
+            f"/v1/relays/{quote_segment(relay_id)}/probe",
+            accept_language=accept_language,
+        )
+        return RelayProbeResult.model_validate(data)
+
 
 class AsyncRelaysResource(AsyncResource):
     """Asynchronous client for STUN/TURN/Circuit-Relay endpoints."""
@@ -229,3 +244,14 @@ class AsyncRelaysResource(AsyncResource):
             accept_language=accept_language,
         )
         return OkResponse.model_validate(data)
+
+    async def probe(
+        self, relay_id: str, *, accept_language: str | None = None
+    ) -> RelayProbeResult:
+        """POST /v1/relays/{id}/probe — run an active DERP/STUN/TURN health check (admin only)."""
+        data = await self._client._request(
+            "POST",
+            f"/v1/relays/{quote_segment(relay_id)}/probe",
+            accept_language=accept_language,
+        )
+        return RelayProbeResult.model_validate(data)

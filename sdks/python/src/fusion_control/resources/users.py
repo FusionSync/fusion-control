@@ -157,6 +157,22 @@ class UsersResource(SyncResource):
         )
         return OkResponse.model_validate(data)
 
+    def get_external(
+        self,
+        auth_provider: str,
+        auth_subject: str,
+        *,
+        accept_language: str | None = None,
+    ) -> User:
+        """GET /v1/users/external — exact lookup of an external shadow user (admin only)."""
+        data = self._client._request(
+            "GET",
+            "/v1/users/external",
+            params=clean_params({"auth_provider": auth_provider, "auth_subject": auth_subject}),
+            accept_language=accept_language,
+        )
+        return User.model_validate(data)
+
     def upsert_external(
         self,
         auth_provider: str,
@@ -269,6 +285,22 @@ class AsyncUsersResource(AsyncResource):
             accept_language=accept_language,
         )
         return OkResponse.model_validate(data)
+
+    async def get_external(
+        self,
+        auth_provider: str,
+        auth_subject: str,
+        *,
+        accept_language: str | None = None,
+    ) -> User:
+        """GET /v1/users/external — exact lookup of an external shadow user (admin only)."""
+        data = await self._client._request(
+            "GET",
+            "/v1/users/external",
+            params=clean_params({"auth_provider": auth_provider, "auth_subject": auth_subject}),
+            accept_language=accept_language,
+        )
+        return User.model_validate(data)
 
     async def upsert_external(
         self,
