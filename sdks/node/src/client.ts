@@ -6,6 +6,7 @@ import { NodesResource } from './resources/nodes.js';
 import { PoliciesResource } from './resources/policies.js';
 import { RelaysResource } from './resources/relays.js';
 import { UsersResource } from './resources/users.js';
+import { WebhooksResource } from './resources/webhooks.js';
 import type {
   ConsoleModuleNav,
   FetchLike,
@@ -118,6 +119,7 @@ export class FusionControlClient implements RequestExecutor {
   readonly relays: RelaysResource;
   readonly connections: ConnectionsResource;
   readonly policies: PoliciesResource;
+  readonly webhooks: WebhooksResource;
   /** Optional compute module APIs (requires FUSION_MODULE_COMPUTE=true). */
   readonly instances: InstancesResource;
 
@@ -146,6 +148,7 @@ export class FusionControlClient implements RequestExecutor {
     this.relays = new RelaysResource(this);
     this.connections = new ConnectionsResource(this);
     this.policies = new PoliciesResource(this);
+    this.webhooks = new WebhooksResource(this);
     this.instances = new InstancesResource(this);
   }
 

@@ -7,6 +7,16 @@ export { NodesResource } from './resources/nodes.js';
 export { PoliciesResource } from './resources/policies.js';
 export { RelaysResource } from './resources/relays.js';
 export { UsersResource } from './resources/users.js';
+export { WebhooksResource } from './resources/webhooks.js';
+export {
+  HMACWebhookVerifier,
+  WEBHOOK_EVENT_TYPES,
+  WEBHOOK_HEADER_ID,
+  WEBHOOK_HEADER_SIGNATURE,
+  WEBHOOK_HEADER_TIMESTAMP,
+  WebhookVerificationError,
+} from './webhook.js';
+export type { VerifyWebhookOptions } from './webhook.js';
 export type {
   AuthTokenResponse,
   ChangePasswordRequest,
@@ -19,6 +29,7 @@ export type {
   CreatePreAuthKeyRequest,
   CreateRelayRequest,
   CreateUserRequest,
+  CreateWebhookRequest,
   DeviceAuthApproveRequest,
   DeviceAuthApproveResponse,
   DeviceAuthStartRequest,
@@ -89,7 +100,13 @@ export type {
   UpdatePolicyRequest,
   UpdateRelayRequest,
   UpdateUserRequest,
+  UpdateWebhookRequest,
   UpsertExternalUserRequest,
   User,
   UserStatus,
+  WebhookDelivery,
+  WebhookDeliveryStatus,
+  WebhookEvent,
+  WebhookEventType,
+  WebhookSubscription,
 } from './types.js';

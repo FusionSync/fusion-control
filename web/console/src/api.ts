@@ -29,6 +29,8 @@ import type {
   SetupStatusResponse,
   UserStatus,
   UserView,
+  WebhookDeliveryView,
+  WebhookSubscriptionView,
 } from './types';
 
 const TOKEN_STORAGE_KEY = 'fusion_console_token';
@@ -557,5 +559,60 @@ export const api = {
   async listHosts(): Promise<HostView[]> {
     const res = await request<{ hosts: HostView[] }>('/v1/hosts');
     return res.hosts ?? [];
+  },
+
+  // 9. Admin-Only Signed Webhooks
+  async listWebhooks(): Promise<WebhookSubscriptionView[]> {
+    const res = await request<{ webhooks: WebhookSubscriptionView[] }>('/v1/webhooks');
+    return res.webhooks ?? [];
+  },
+
+  createWebhook(input: {
+    url: string;
+    secret?: string;
+    events?: string[];
+    enabled?: boolean;
+    description?: string;
+  }): Promise<WebhookSubscriptionView> {
+    return request<WebhookSubscriptionView>('/v1/webhooks', {
+      method: 'POST',
+      body: input,
+    });
+  },
+
+  updateWebhook(
+    id: string,
+    input: {
+      url?: string;
+      secret?: string;
+      events?: string[];
+      enabled?: boolean;
+      description?: string;
+    },
+  ): Promise<WebhookSubscriptionView> {
+    return request<WebhookSubscriptionView>(`/v1/webhooks/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: input,
+    });
+  },
+
+  deleteWebhook(id: string): Promise<{ ok: boolean }> {
+    return request<{ ok: boolean }>(`/v1/webhooks/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    });
+  },
+
+  testWebhook(id: string): Promise<WebhookDeliveryView> {
+    return request<WebhookDeliveryView>(`/v1/webhooks/${encodeURIComponent(id)}/test`, {
+      method: 'POST',
+    });
+  },
+
+  async listWebhookDeliveries(id: string, limit = 50): Promise<WebhookDeliveryView[]> {
+    const qs = buildQuery({ limit });
+    const res = await request<{ deliveries: WebhookDeliveryView[] }>(
+      `/v1/webhooks/${encodeURIComponent(id)}/deliveries${qs}`,
+    );
+    return res.deliveries ?? [];
   },
 };

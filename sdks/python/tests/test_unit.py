@@ -10,16 +10,23 @@ import httpx
 import pytest
 
 from fusion_control import (
+    HEADER_WEBHOOK_ID,
+    HEADER_WEBHOOK_SIGNATURE,
+    HEADER_WEBHOOK_TIMESTAMP,
+    WEBHOOK_EVENT_TYPES,
     AsyncFusionClient,
     AuthenticationError,
     ConflictError,
     FusionApiError,
     FusionClient,
+    HMACWebhookVerifier,
     NotFoundError,
     PermissionDeniedError,
     PolicyCapability,
     RelayAuthConfig,
     ValidationError,
+    WebhookTimestampSkewError,
+    WebhookVerificationError,
 )
 
 NOW_ISO = "2026-01-15T12:00:00Z"
@@ -523,3 +530,90 @@ def test_optional_compute_module_instances_and_hosts() -> None:
         assert len(client.instances.list_hosts()) == 1
         assert client.instances.register_host("host-1", "http://10.0.0.9:8443").host_id == "host-1"
     http_client.close()
+
+
+def test_webhooks_crud_and_hmac_verifier() -> None:
+    wh_id = "01950000-0000-7000-8000-000000000077"
+
+    def _sub(enabled: bool = True) -> dict[str, Any]:
+        return {
+            "id": wh_id,
+            "url": "https://hooks.example.com/fusion",
+            "events": ["node.registered", "policy.changed"],
+            "enabled": enabled,
+            "description": "audit hook",
+            "hasSecret": True,
+            "createdAt": NOW_ISO,
+            "updatedAt": NOW_ISO,
+        }
+
+    def _delivery() -> dict[str, Any]:
+        return {
+            "id": "01950000-0000-7000-8000-000000000078",
+            "subscriptionId": wh_id,
+            "eventId": "evt_01",
+            "eventType": "webhook.test",
+            "status": "delivered",
+            "attempt": 1,
+            "httpStatus": 200,
+            "deliveredAt": NOW_ISO,
+            "createdAt": NOW_ISO,
+        }
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        m, p = req.method, req.url.path
+        if m == "GET" and p == "/v1/webhooks":
+            return httpx.Response(200, json={"webhooks": [_sub()]})
+        if m == "POST" and p == "/v1/webhooks":
+            return httpx.Response(201, json=_sub())
+        if m == "PATCH" and p == f"/v1/webhooks/{wh_id}":
+            return httpx.Response(200, json=_sub(False))
+        if m == "POST" and p == f"/v1/webhooks/{wh_id}/test":
+            return httpx.Response(200, json=_delivery())
+        if m == "GET" and p == f"/v1/webhooks/{wh_id}/deliveries":
+            return httpx.Response(200, json={"deliveries": [_delivery()]})
+        if m == "DELETE" and p == f"/v1/webhooks/{wh_id}":
+            return httpx.Response(200, json={"ok": True})
+        return httpx.Response(404, json={"code": "not_found", "message": f"{m} {p}"})
+
+    http_client = httpx.Client(transport=httpx.MockTransport(handler))
+    with FusionClient("http://control.example.com", token="tok", http_client=http_client) as client:
+        assert len(client.webhooks.list()) == 1
+        created = client.webhooks.create("https://hooks.example.com/fusion", events=["node.registered"])
+        assert created.id == wh_id
+        assert client.webhooks.update(wh_id, enabled=False).enabled is False
+        assert client.webhooks.test(wh_id).status == "delivered"
+        assert len(client.webhooks.list_deliveries(wh_id, limit=10)) == 1
+        assert client.webhooks.delete(wh_id).ok is True
+    http_client.close()
+
+    # Verify HMACWebhookVerifier across all 7 core event types + webhook.test
+    fixed_now = 1770000000.0
+    verifier = HMACWebhookVerifier("py-unit-secret", max_skew_seconds=300.0, now_fn=lambda: fixed_now)
+    for ev_type in WEBHOOK_EVENT_TYPES:
+        raw = json.dumps(
+            {
+                "id": f"evt_{ev_type}",
+                "type": ev_type,
+                "occurredAt": NOW_ISO,
+                "subject": "subj-1",
+                "data": {"ok": True},
+            }
+        ).encode("utf-8")
+        ts = str(int(fixed_now))
+        sig = verifier.sign(ts, raw)
+        ev = verifier.verify_headers(
+            {
+                HEADER_WEBHOOK_ID: f"evt_{ev_type}",
+                HEADER_WEBHOOK_TIMESTAMP: ts,
+                HEADER_WEBHOOK_SIGNATURE: sig,
+            },
+            raw,
+        )
+        assert ev.type == ev_type
+        assert ev.subject == "subj-1"
+
+    with pytest.raises(WebhookVerificationError):
+        verifier.verify("evt_1", str(int(fixed_now)), "deadbeef", b"{}")
+    with pytest.raises(WebhookTimestampSkewError):
+        verifier.verify("evt_1", str(int(fixed_now) - 600), "deadbeef", b"{}")

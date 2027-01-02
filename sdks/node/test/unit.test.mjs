@@ -5,6 +5,12 @@ import test from 'node:test';
 import {
   FusionApiError,
   FusionControlClient,
+  HMACWebhookVerifier,
+  WEBHOOK_EVENT_TYPES,
+  WEBHOOK_HEADER_ID,
+  WEBHOOK_HEADER_SIGNATURE,
+  WEBHOOK_HEADER_TIMESTAMP,
+  WebhookVerificationError,
   isFusionApiError,
 } from '../dist/index.js';
 
@@ -412,4 +418,89 @@ test('covers optional compute-module instances and hosts APIs', async () => {
   assert.equal((await client.instances.delete(INST_ID)).ok, true);
   assert.equal((await client.instances.listHosts()).length, 1);
   assert.equal((await client.instances.registerHost({ hostId: 'host-1', baseUrl: 'http://10.0.0.9:8443' })).hostId, 'host-1');
+});
+
+test('covers webhook CRUD APIs and HMACWebhookVerifier across all core event types', async () => {
+  const WH_ID = '01950000-0000-7000-8000-000000000077';
+  const sampleSub = (enabled = true) => ({
+    id: WH_ID,
+    url: 'https://hooks.example.com/fusion',
+    events: ['node.registered', 'policy.changed'],
+    enabled,
+    description: 'audit hook',
+    hasSecret: true,
+    createdAt: NOW_ISO,
+    updatedAt: NOW_ISO,
+  });
+  const sampleDelivery = () => ({
+    id: '01950000-0000-7000-8000-000000000078',
+    subscriptionId: WH_ID,
+    eventId: 'evt_01',
+    eventType: 'webhook.test',
+    status: 'delivered',
+    attempt: 1,
+    httpStatus: 200,
+    deliveredAt: NOW_ISO,
+    createdAt: NOW_ISO,
+  });
+
+  const client = new FusionControlClient({
+    baseUrl: 'http://control.example.com',
+    token: 'tok-admin',
+    fetch: async (input, init) => {
+      const url = new URL(String(input));
+      const m = (init?.method ?? 'GET').toUpperCase();
+      if (m === 'GET' && url.pathname === '/v1/webhooks') return jsonResponse({ webhooks: [sampleSub()] });
+      if (m === 'POST' && url.pathname === '/v1/webhooks') return jsonResponse(sampleSub(), 201);
+      if (m === 'PATCH' && url.pathname === `/v1/webhooks/${WH_ID}`) return jsonResponse(sampleSub(false));
+      if (m === 'POST' && url.pathname === `/v1/webhooks/${WH_ID}/test`) return jsonResponse(sampleDelivery());
+      if (m === 'GET' && url.pathname === `/v1/webhooks/${WH_ID}/deliveries`) return jsonResponse({ deliveries: [sampleDelivery()] });
+      if (m === 'DELETE' && url.pathname === `/v1/webhooks/${WH_ID}`) return jsonResponse({ ok: true });
+      return jsonResponse({ code: 'not_found', message: `${m} ${url.pathname}` }, 404);
+    },
+  });
+
+  assert.equal((await client.webhooks.list()).length, 1);
+  assert.equal((await client.webhooks.create({ url: 'https://hooks.example.com/fusion', events: ['node.registered'] })).id, WH_ID);
+  assert.equal((await client.webhooks.update(WH_ID, { enabled: false })).enabled, false);
+  assert.equal((await client.webhooks.test(WH_ID)).status, 'delivered');
+  assert.equal((await client.webhooks.listDeliveries(WH_ID, { limit: 10 })).length, 1);
+  assert.equal((await client.webhooks.delete(WH_ID)).ok, true);
+
+  // Verify HMACWebhookVerifier across all 7 core event types + webhook.test
+  const fixedNow = 1770000000;
+  const verifier = new HMACWebhookVerifier('unit-secret-key', {
+    maxSkewSeconds: 300,
+    nowSeconds: () => fixedNow,
+  });
+  for (const evType of WEBHOOK_EVENT_TYPES) {
+    const payload = JSON.stringify({
+      id: `evt_${evType}`,
+      type: evType,
+      occurredAt: NOW_ISO,
+      subject: 'subj-1',
+      data: { ok: true },
+    });
+    const ts = String(fixedNow);
+    const sig = verifier.sign(ts, payload);
+    const decoded = verifier.verifyHeaders(
+      {
+        [WEBHOOK_HEADER_ID]: `evt_${evType}`,
+        [WEBHOOK_HEADER_TIMESTAMP]: ts,
+        [WEBHOOK_HEADER_SIGNATURE]: sig,
+      },
+      payload,
+    );
+    assert.equal(decoded.type, evType);
+    assert.equal(decoded.subject, 'subj-1');
+  }
+
+  assert.throws(
+    () => verifier.verify('evt_1', String(fixedNow), 'bad-sig', '{}'),
+    (err) => err instanceof WebhookVerificationError && err.code === 'invalid_signature',
+  );
+  assert.throws(
+    () => verifier.verify('evt_1', String(fixedNow - 600), 'bad-sig', '{}'),
+    (err) => err instanceof WebhookVerificationError && err.code === 'timestamp_skew',
+  );
 });

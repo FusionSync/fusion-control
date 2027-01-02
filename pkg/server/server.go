@@ -25,8 +25,10 @@ import (
 	"github.com/FusionSync/fusion-control/internal/control/policy"
 	ctlsignal "github.com/FusionSync/fusion-control/internal/control/signal"
 	"github.com/FusionSync/fusion-control/internal/control/store"
+	"github.com/FusionSync/fusion-control/internal/control/webhook"
 	"github.com/FusionSync/fusion-control/internal/pkg/clock"
 	"github.com/FusionSync/fusion-control/internal/pkg/lifecycle"
+	"github.com/FusionSync/fusion-control/pkg/sdk/controlv1"
 )
 
 var validModuleNameRe = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,47}$`)
@@ -62,6 +64,7 @@ type Server struct {
 	i18nCatalog   *ctli18n.Catalog
 	sigHub        *ctlsignal.Hub
 	meshSvc       *mesh.Service
+	webhookSvc    *webhook.Service
 	apiSrv        *api.Server
 
 	modMu   sync.Mutex
@@ -221,7 +224,35 @@ func New(ctx context.Context, cfg Config, opts ...Option) (*Server, error) {
 		return nil, fmt.Errorf("server: register mesh policy module: %w", err)
 	}
 
-	// 8. Gin API Server.
+	// 8. Signed Async Webhook Dispatcher + optional static env bootstrap + lifecycle hooks.
+	webhookSvc, err := webhook.NewService(webhook.Config{
+		DB:                db.GORM,
+		Cipher:            cipher,
+		Clock:             clk,
+		Logger:            o.logger,
+		AllowPrivateCIDRs: icfg.Webhooks.AllowPrivateCIDRs,
+		Workers:           icfg.Webhooks.Workers,
+		MaxAttempts:       icfg.Webhooks.MaxAttempts,
+		BaseBackoff:       icfg.Webhooks.BaseBackoff,
+		Timeout:           icfg.Webhooks.Timeout,
+	})
+	if err != nil {
+		sigHub.Close()
+		cleanupStores(db, redisMgr)
+		return nil, fmt.Errorf("server: init webhooks: %w", err)
+	}
+	if strings.TrimSpace(icfg.Webhooks.BootstrapURL) != "" {
+		bootstrapSecret := string(loadSecretBytes(icfg.Webhooks.BootstrapSecretFile, icfg.Webhooks.BootstrapSecret))
+		if err := webhookSvc.BootstrapFromEnv(ctx, icfg.Webhooks.BootstrapURL, bootstrapSecret, icfg.Webhooks.BootstrapEvents); err != nil {
+			webhookSvc.Close()
+			sigHub.Close()
+			cleanupStores(db, redisMgr)
+			return nil, fmt.Errorf("server: bootstrap webhook from env: %w", err)
+		}
+	}
+	wireWebhookHooks(meshSvc, policyEngine, webhookSvc)
+
+	// 9. Gin API Server.
 	derpVerifyToken := string(loadSecretBytes(icfg.DERP.VerifyTokenFile, icfg.DERP.VerifyToken))
 	apiSrv := api.NewServer(api.Deps{
 		Auth:              authSvc,
@@ -229,6 +260,7 @@ func New(ctx context.Context, cfg Config, opts ...Option) (*Server, error) {
 		ICE:               iceSvc,
 		Policy:            policyEngine,
 		Signal:            sigHub,
+		Webhooks:          webhookSvc,
 		I18n:              i18nCatalog,
 		CompatPrefixes:    icfg.CompatPrefixes,
 		DERPVerifyEnabled: icfg.DERP.VerifyEnabled,
@@ -260,6 +292,7 @@ func New(ctx context.Context, cfg Config, opts ...Option) (*Server, error) {
 		i18nCatalog:   i18nCatalog,
 		sigHub:        sigHub,
 		meshSvc:       meshSvc,
+		webhookSvc:    webhookSvc,
 		apiSrv:        apiSrv,
 		modules:       make(map[string]bool),
 	}, nil
@@ -531,6 +564,9 @@ func (s *Server) Close() error {
 	s.modMu.Unlock()
 
 	var firstErr error
+	if s.webhookSvc != nil {
+		s.webhookSvc.Close()
+	}
 	if s.sigHub != nil {
 		s.sigHub.Close()
 	}
@@ -555,6 +591,102 @@ func toNodeSummary(n store.Node) NodeSummary {
 		DisplayName: n.DisplayName,
 		Status:      n.Status,
 		Extra:       n.ExtraMap(),
+	}
+}
+
+func wireWebhookHooks(meshSvc *mesh.Service, policyEngine *policy.Engine, webhookSvc *webhook.Service) {
+	if webhookSvc == nil {
+		return
+	}
+	if meshSvc != nil {
+		meshSvc.OnRegister(func(ctx context.Context, ev mesh.OnRegisterEvent) {
+			webhookSvc.Emit(ctx, controlv1.EventNodeRegistered, ev.Node.ID.String(), map[string]any{
+				"nodeId":            ev.Node.ID.String(),
+				"deviceNetId":       ev.Node.DeviceNetID,
+				"ownerId":           ev.Node.OwnerID.String(),
+				"displayName":       ev.Node.DisplayName,
+				"status":            ev.Node.Status,
+				"allowRemoteAccess": ev.Node.AllowRemoteAccess,
+				"capabilities":      ev.Node.CapabilityList(),
+			})
+		})
+		meshSvc.OnReady(func(ctx context.Context, ev mesh.ReadyEvent) {
+			webhookSvc.Emit(ctx, controlv1.EventNodeOnline, ev.NodeID.String(), map[string]any{
+				"nodeId":   ev.NodeID.String(),
+				"ownerId":  ev.OwnerID.String(),
+				"bootId":   ev.BootID,
+				"terminal": ev.Terminal,
+				"presence": "online",
+			})
+		})
+		meshSvc.OnPresenceChange(func(ctx context.Context, nodeID uuid.UUID, prevPresence, nextPresence, bootID string) {
+			if nextPresence == "online" && prevPresence != "online" {
+				webhookSvc.Emit(ctx, controlv1.EventNodeOnline, nodeID.String(), map[string]any{
+					"nodeId":       nodeID.String(),
+					"bootId":       bootID,
+					"prevPresence": prevPresence,
+					"presence":     nextPresence,
+				})
+			} else if nextPresence == "offline" && prevPresence != "" && prevPresence != "offline" {
+				webhookSvc.Emit(ctx, controlv1.EventNodeOffline, nodeID.String(), map[string]any{
+					"nodeId":       nodeID.String(),
+					"bootId":       bootID,
+					"prevPresence": prevPresence,
+					"presence":     nextPresence,
+				})
+			}
+		})
+		meshSvc.OnArchive(func(ctx context.Context, n store.Node) {
+			webhookSvc.Emit(ctx, controlv1.EventNodeArchived, n.ID.String(), map[string]any{
+				"nodeId":          n.ID.String(),
+				"deviceNetId":     n.DeviceNetID,
+				"ownerId":         n.OwnerID.String(),
+				"displayName":     n.DisplayName,
+				"status":          n.Status,
+				"revocationEpoch": n.RevocationEpoch,
+			})
+		})
+		meshSvc.OnConnection(func(ctx context.Context, rec store.ConnectionRecord) {
+			payload := map[string]any{
+				"id":            rec.ID.String(),
+				"connectionId":  rec.ConnectionID,
+				"srcNodeId":     rec.SrcNodeID.String(),
+				"srcOwnerId":    rec.SrcOwnerID.String(),
+				"dstNodeId":     rec.DstNodeID.String(),
+				"dstOwnerId":    rec.DstOwnerID.String(),
+				"capability":    rec.Capability,
+				"pathKind":      rec.PathKind,
+				"relayEndpoint": rec.RelayEndpoint,
+				"rttMs":         rec.RTTMs,
+				"status":        rec.Status,
+				"closeReason":   rec.CloseReason,
+				"startedAt":     rec.StartedAt,
+				"endedAt":       rec.EndedAt,
+			}
+			switch rec.Status {
+			case store.ConnStatusActive:
+				webhookSvc.Emit(ctx, controlv1.EventConnectionOpened, rec.ConnectionID, payload)
+			case store.ConnStatusClosed:
+				webhookSvc.Emit(ctx, controlv1.EventConnectionClosed, rec.ConnectionID, payload)
+			}
+		})
+	}
+	if policyEngine != nil {
+		policyEngine.OnChange(func(ctx context.Context, action string, rule store.PolicyRule) {
+			webhookSvc.Emit(ctx, controlv1.EventPolicyChanged, rule.ID.String(), map[string]any{
+				"action":       action,
+				"policyId":     rule.ID.String(),
+				"source":       rule.Source,
+				"domain":       rule.Domain,
+				"subjectType":  rule.SubjectType,
+				"subjectId":    rule.SubjectID,
+				"resourceType": rule.ResourceType,
+				"resourceId":   rule.ResourceID,
+				"ruleAction":   rule.Action,
+				"effect":       rule.Effect,
+				"expiresAt":    rule.ExpiresAt,
+			})
+		})
 	}
 }
 

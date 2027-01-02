@@ -16,6 +16,7 @@ from fusion_control.resources.nodes import AsyncNodesResource, NodesResource
 from fusion_control.resources.policies import AsyncPoliciesResource, PoliciesResource
 from fusion_control.resources.relays import AsyncRelaysResource, RelaysResource
 from fusion_control.resources.users import AsyncUsersResource, UsersResource
+from fusion_control.resources.webhooks import AsyncWebhooksResource, WebhooksResource
 
 DEFAULT_TIMEOUT = 30.0
 DEFAULT_ACCEPT_LANGUAGE = "en-US"
@@ -123,6 +124,7 @@ class FusionClient(_BaseClient):
         self.relays = RelaysResource(self)
         self.connections = ConnectionsResource(self)
         self.policies = PoliciesResource(self)
+        self.webhooks = WebhooksResource(self)
         self.instances = InstancesResource(self)
 
     def __enter__(self) -> FusionClient:
@@ -221,6 +223,7 @@ class AsyncFusionClient(_BaseClient):
         self.relays = AsyncRelaysResource(self)
         self.connections = AsyncConnectionsResource(self)
         self.policies = AsyncPoliciesResource(self)
+        self.webhooks = AsyncWebhooksResource(self)
         self.instances = AsyncInstancesResource(self)
 
     async def __aenter__(self) -> AsyncFusionClient:

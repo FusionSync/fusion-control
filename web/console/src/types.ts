@@ -225,3 +225,42 @@ export interface HostView {
   memoryCapMib?: number;
   lastHeartbeat: string;
 }
+
+export type WebhookEventType =
+  | '*'
+  | 'node.registered'
+  | 'node.online'
+  | 'node.offline'
+  | 'node.archived'
+  | 'policy.changed'
+  | 'connection.opened'
+  | 'connection.closed'
+  | 'webhook.test';
+
+export type WebhookDeliveryStatus = 'pending' | 'retrying' | 'delivered' | 'dead_letter';
+
+export interface WebhookSubscriptionView {
+  id: string;
+  url: string;
+  events: string[];
+  enabled: boolean;
+  description: string;
+  hasSecret: boolean;
+  secret?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface WebhookDeliveryView {
+  id: string;
+  subscriptionId: string;
+  eventId: string;
+  eventType: string;
+  status: WebhookDeliveryStatus;
+  attempt: number;
+  httpStatus?: number;
+  error?: string;
+  nextRetryAt?: string;
+  deliveredAt?: string;
+  createdAt: string;
+}

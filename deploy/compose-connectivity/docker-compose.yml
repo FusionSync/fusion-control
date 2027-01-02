@@ -1,0 +1,150 @@
+# Connectivity-only single-port private deployment for fusion-control:
+#   Nginx (:8080 TCP) + Tailscale derper (:3478 UDP STUN + internal :8081 /derp)
+#   + fusion-control (FUSION_MODULE_COMPUTE=false, pure connectivity mode)
+#   + PostgreSQL 16 + Redis 7
+#
+# Works on a bare IP address with zero domain or TLS certificate required.
+#
+# Quick start:
+#   cp deploy/compose-connectivity/.env.example deploy/compose-connectivity/.env
+#   docker compose -f deploy/compose-connectivity/docker-compose.yml up -d --build
+
+name: fusion-connectivity
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: "${POSTGRES_DB:-fusion}"
+      POSTGRES_USER: "${POSTGRES_USER:-fusion}"
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:-fusion_change_me}"
+    volumes:
+      - fusion-pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-fusion} -d ${POSTGRES_DB:-fusion}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - fusion-redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  bootstrap-secrets:
+    image: alpine:3.21
+    user: "0:0"
+    entrypoint:
+      - /bin/sh
+      - -euo
+      - pipefail
+      - -c
+      - |
+        mkdir -p /run/fusion-secrets
+        if [ ! -s /run/fusion-secrets/jwt-secret ]; then
+          head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > /run/fusion-secrets/jwt-secret
+        fi
+        if [ ! -s /run/fusion-secrets/relay-key ]; then
+          head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > /run/fusion-secrets/relay-key
+        fi
+        chown -R 1000:1000 /run/fusion-secrets
+        chmod 0700 /run/fusion-secrets
+        chmod 0600 /run/fusion-secrets/jwt-secret /run/fusion-secrets/relay-key
+    volumes:
+      - fusion-secrets:/run/fusion-secrets
+    restart: "no"
+
+  fusion-control:
+    build:
+      context: ../..
+      dockerfile: Dockerfile
+    image: "${FUSION_CONTROL_IMAGE:-ghcr.io/fusionsync/fusion-control:latest}"
+    user: "1000:1000"
+    read_only: true
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      bootstrap-secrets:
+        condition: service_completed_successfully
+    environment:
+      FUSION_MODULE_COMPUTE: "false"
+      FUSION_CONTROL_LISTEN_ADDR: ":8080"
+      FUSION_CONTROL_PUBLIC_BASE_URL: "${FUSION_CONTROL_PUBLIC_BASE_URL:-http://127.0.0.1:8080}"
+      FUSION_CONTROL_DB_DRIVER: "postgres"
+      FUSION_CONTROL_DB_DSN: "postgres://${POSTGRES_USER:-fusion}:${POSTGRES_PASSWORD:-fusion_change_me}@postgres:5432/${POSTGRES_DB:-fusion}?sslmode=disable"
+      FUSION_CONTROL_REDIS_URL: "redis://redis:6379/0"
+      FUSION_CONTROL_JWT_SECRET_FILE: "/run/fusion/secrets/jwt-secret"
+      FUSION_CONTROL_RELAY_KEY_FILE: "/run/fusion/secrets/relay-key"
+      FUSION_CONTROL_DERP_URLS: "${FUSION_CONTROL_DERP_URLS:-http://127.0.0.1:8080/derp}"
+      FUSION_CONTROL_STUN_URLS: "${FUSION_CONTROL_STUN_URLS:-stun:127.0.0.1:3478}"
+      FUSION_CONTROL_DERP_VERIFY_ENABLED: "${FUSION_CONTROL_DERP_VERIFY_ENABLED:-false}"
+      FUSION_CONTROL_DERP_VERIFY_MODE: "${FUSION_CONTROL_DERP_VERIFY_MODE:-extra_or_pubkey}"
+      FUSION_CONTROL_COMPAT_PREFIXES: "/client"
+      FUSION_WEBHOOK_URL: "${FUSION_WEBHOOK_URL:-}"
+      FUSION_WEBHOOK_SECRET: "${FUSION_WEBHOOK_SECRET:-}"
+      FUSION_WEBHOOK_EVENTS: "${FUSION_WEBHOOK_EVENTS:-*}"
+      FUSION_WEBHOOK_ALLOW_PRIVATE_CIDRS: "${FUSION_WEBHOOK_ALLOW_PRIVATE_CIDRS:-}"
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,size=64m
+    volumes:
+      - fusion-secrets:/run/fusion/secrets:ro
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/readyz >/dev/null || exit 1"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 5s
+    restart: unless-stopped
+
+  derper:
+    image: "${DERPER_IMAGE:-ghcr.io/tailscale/derper:latest}"
+    depends_on:
+      fusion-control:
+        condition: service_healthy
+    command:
+      - -a=
+      - -http-port=8081
+      - -stun=true
+      - -stun-port=3478
+      - -verify-clients=false
+      - -verify-client-url=${DERPER_VERIFY_CLIENT_URL:-}
+      - -verify-client-url-fail-open=false
+    ports:
+      - "${FUSION_STUN_PORT:-3478}:3478/udp"
+    restart: unless-stopped
+
+  nginx:
+    image: nginx:1.27-alpine
+    depends_on:
+      fusion-control:
+        condition: service_healthy
+      derper:
+        condition: service_started
+    ports:
+      - "${FUSION_HTTP_PORT:-8080}:80"
+    volumes:
+      - ./nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:80/healthz >/dev/null || exit 1"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    restart: unless-stopped
+
+volumes:
+  fusion-pgdata:
+    driver: local
+  fusion-redisdata:
+    driver: local
+  fusion-secrets:
+    driver: local

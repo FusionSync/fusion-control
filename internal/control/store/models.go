@@ -388,3 +388,84 @@ func (k *AuthPreAuthKey) BeforeCreate(_ *gorm.DB) error {
 	}
 	return nil
 }
+
+// -----------------------------------------------------------------------------
+// 9. webhook_subscriptions
+// -----------------------------------------------------------------------------
+
+// WebhookSubscription stores an outbound signed webhook target with an AES-256-GCM
+// encrypted signing secret.
+type WebhookSubscription struct {
+	BaseModel
+	URL             string         `gorm:"column:url;type:varchar(1024);not null" json:"url"`
+	SecretEncrypted []byte         `gorm:"column:secret_encrypted;type:bytea;not null" json:"-"`
+	Events          datatypes.JSON `gorm:"column:events;type:jsonb;not null;default:'[\"*\"]'" json:"events"`
+	Enabled         bool           `gorm:"column:enabled;not null;default:true" json:"enabled"`
+	Description     string         `gorm:"column:description;type:varchar(255);not null;default:''" json:"description"`
+}
+
+func (WebhookSubscription) TableName() string { return "webhook_subscriptions" }
+
+func (w *WebhookSubscription) BeforeCreate(tx *gorm.DB) error {
+	if err := w.BaseModel.BeforeCreate(tx); err != nil {
+		return err
+	}
+	if len(w.Events) == 0 {
+		w.Events = datatypes.JSON([]byte(`["*"]`))
+	}
+	return nil
+}
+
+// EventList decodes the JSON array of subscribed event types.
+func (w *WebhookSubscription) EventList() []string {
+	if len(w.Events) == 0 {
+		return []string{}
+	}
+	var out []string
+	_ = json.Unmarshal(w.Events, &out)
+	if out == nil {
+		return []string{}
+	}
+	return out
+}
+
+// -----------------------------------------------------------------------------
+// 10. webhook_deliveries
+// -----------------------------------------------------------------------------
+
+const (
+	WebhookDeliveryPending    = "pending"
+	WebhookDeliveryRetrying   = "retrying"
+	WebhookDeliveryDelivered  = "delivered"
+	WebhookDeliveryDeadLetter = "dead_letter"
+)
+
+// WebhookDelivery records one webhook delivery lifecycle (attempts, HTTP status, retry schedule, dead-letter).
+type WebhookDelivery struct {
+	ID             uuid.UUID  `gorm:"column:id;type:uuid;primaryKey" json:"id"`
+	SubscriptionID uuid.UUID  `gorm:"column:subscription_id;type:uuid;not null" json:"subscriptionId"`
+	EventID        string     `gorm:"column:event_id;type:varchar(128);not null" json:"eventId"`
+	EventType      string     `gorm:"column:event_type;type:varchar(64);not null" json:"eventType"`
+	Status         string     `gorm:"column:status;type:varchar(16);not null;default:'pending'" json:"status"`
+	Attempt        int        `gorm:"column:attempt;not null;default:0" json:"attempt"`
+	HTTPStatus     *int       `gorm:"column:http_status" json:"httpStatus,omitempty"`
+	Error          string     `gorm:"column:error;type:text;not null;default:''" json:"error,omitempty"`
+	NextRetryAt    *time.Time `gorm:"column:next_retry_at" json:"nextRetryAt,omitempty"`
+	DeliveredAt    *time.Time `gorm:"column:delivered_at" json:"deliveredAt,omitempty"`
+	CreatedAt      time.Time  `gorm:"column:created_at;not null" json:"createdAt"`
+}
+
+func (WebhookDelivery) TableName() string { return "webhook_deliveries" }
+
+func (d *WebhookDelivery) BeforeCreate(_ *gorm.DB) error {
+	if d.ID == uuid.Nil {
+		d.ID = NewUUIDv7()
+	}
+	if d.Status == "" {
+		d.Status = WebhookDeliveryPending
+	}
+	if d.CreatedAt.IsZero() {
+		d.CreatedAt = time.Now().UTC()
+	}
+	return nil
+}

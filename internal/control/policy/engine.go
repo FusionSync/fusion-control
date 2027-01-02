@@ -8,6 +8,7 @@ import (
 	"path"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -106,6 +107,28 @@ type Engine struct {
 	registry *Registry
 	signer   *TicketSigner
 	clk      clock.Clock
+
+	hookMu        sync.Mutex
+	onChangeHooks []func(ctx context.Context, action string, rule store.PolicyRule)
+}
+
+// OnChange registers a callback invoked whenever a policy rule is created, updated, or deleted.
+func (e *Engine) OnChange(fn func(ctx context.Context, action string, rule store.PolicyRule)) {
+	if fn == nil {
+		return
+	}
+	e.hookMu.Lock()
+	e.onChangeHooks = append(e.onChangeHooks, fn)
+	e.hookMu.Unlock()
+}
+
+func (e *Engine) notifyChange(ctx context.Context, action string, rule store.PolicyRule) {
+	e.hookMu.Lock()
+	hooks := append([]func(context.Context, string, store.PolicyRule){}, e.onChangeHooks...)
+	e.hookMu.Unlock()
+	for _, fn := range hooks {
+		fn(ctx, action, rule)
+	}
 }
 
 // NewEngine creates a policy.Engine.
@@ -237,6 +260,7 @@ func (e *Engine) Upsert(ctx context.Context, actorID uuid.UUID, callerMaxSource 
 		if ferr := e.db.WithContext(ctx).First(&existing, "id = ?", existing.ID).Error; ferr != nil {
 			return store.PolicyRule{}, ferr
 		}
+		e.notifyChange(ctx, "updated", existing)
 		return existing, nil
 	}
 	if !errors.Is(err, gorm.ErrRecordNotFound) {
@@ -263,6 +287,7 @@ func (e *Engine) Upsert(ctx context.Context, actorID uuid.UUID, callerMaxSource 
 	if err := e.db.WithContext(ctx).Create(&rule).Error; err != nil {
 		return store.PolicyRule{}, err
 	}
+	e.notifyChange(ctx, "created", rule)
 	return rule, nil
 }
 
@@ -436,6 +461,7 @@ func (e *Engine) Update(ctx context.Context, actorID uuid.UUID, callerMaxSource 
 	if err := e.db.WithContext(ctx).First(&existing, "id = ?", existing.ID).Error; err != nil {
 		return store.PolicyRule{}, err
 	}
+	e.notifyChange(ctx, "updated", existing)
 	return existing, nil
 }
 
@@ -448,7 +474,11 @@ func (e *Engine) Delete(ctx context.Context, id uuid.UUID, callerMaxSource strin
 	if store.PolicySourceWeight(callerMaxSource) < store.PolicySourceWeight(r.Source) {
 		return ErrSourcePriorityError
 	}
-	return e.db.WithContext(ctx).Delete(&store.PolicyRule{}, "id = ?", id).Error
+	if err := e.db.WithContext(ctx).Delete(&store.PolicyRule{}, "id = ?", id).Error; err != nil {
+		return err
+	}
+	e.notifyChange(ctx, "deleted", r)
+	return nil
 }
 
 // List returns policy rules matching filter.

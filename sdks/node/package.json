@@ -28,9 +28,22 @@
     "dist",
     "README.md"
   ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/FusionSync/fusion-control.git",
+    "directory": "sdks/node"
+  },
+  "homepage": "https://github.com/FusionSync/fusion-control/tree/main/sdks/node#readme",
+  "bugs": {
+    "url": "https://github.com/FusionSync/fusion-control/issues"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
   "scripts": {
     "typecheck": "tsc --noEmit",
     "build": "tsup",
+    "prepack": "npm run typecheck && npm run build",
     "test": "node --test test/*.test.mjs",
     "test:unit": "node --test test/unit.test.mjs",
     "test:e2e": "node --test test/live-e2e.test.mjs"

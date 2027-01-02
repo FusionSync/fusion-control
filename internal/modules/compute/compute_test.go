@@ -507,7 +507,7 @@ func TestComputeModulePostgresAndRedisModes(t *testing.T) {
 		return out
 	}
 
-	// Mode 1: Compute OFF -> core connectivity + auth tables only (zero instances table!)
+	// Mode 1: Compute OFF -> core connectivity, auth & webhook tables only (zero instances table!)
 	resetPublicSchema()
 	cfgOff := server.DefaultConfig()
 	cfgOff.DB.Driver = "postgres"
@@ -519,11 +519,11 @@ func TestComputeModulePostgresAndRedisModes(t *testing.T) {
 	}
 	tablesOff := listUserTables()
 	_ = srvOff.Close()
-	if len(tablesOff) != 8 || tablesOff["instances"] {
-		t.Fatalf("expected exactly 8 core tables without instances when compute OFF, got %v", tablesOff)
+	if len(tablesOff) != 10 || tablesOff["instances"] {
+		t.Fatalf("expected exactly 10 core tables without instances when compute OFF, got %v", tablesOff)
 	}
 
-	// Mode 2: Compute ON -> 8 core tables + instances table (9 total) + Redis lease works
+	// Mode 2: Compute ON -> 10 core tables + instances table (11 total) + Redis lease works
 	resetPublicSchema()
 	cfgOn := server.DefaultConfig()
 	cfgOn.DB.Driver = "postgres"
@@ -540,8 +540,8 @@ func TestComputeModulePostgresAndRedisModes(t *testing.T) {
 		t.Fatalf("compute.Register (postgres): %v", err)
 	}
 	tablesOn := listUserTables()
-	if len(tablesOn) != 9 || !tablesOn["instances"] {
-		t.Fatalf("expected 8 core tables + instances (9 total) with compute ON, got %v", tablesOn)
+	if len(tablesOn) != 11 || !tablesOn["instances"] {
+		t.Fatalf("expected 10 core tables + instances (11 total) with compute ON, got %v", tablesOn)
 	}
 
 	// Verify real instance creation against PostgreSQL 16 + Redis 7

@@ -68,8 +68,19 @@ func newTestEnvWithOptions(t *testing.T, opts testEnvOptions) *testEnv {
 		if err != nil {
 			t.Fatalf("open test postgres: %v", err)
 		}
-		// Clean 5 core tables for isolated test runs on shared postgres test DB.
-		for _, tbl := range []string{"policy_rules", "connection_records", "relay_endpoints", "nodes", "users"} {
+		// Clean core tables for isolated test runs on shared postgres test DB.
+		for _, tbl := range []string{
+			"webhook_deliveries",
+			"webhook_subscriptions",
+			"auth_preauth_keys",
+			"auth_device_codes",
+			"auth_refresh_tokens",
+			"policy_rules",
+			"connection_records",
+			"relay_endpoints",
+			"nodes",
+			"users",
+		} {
 			if err := db.GORM.Exec("DELETE FROM " + tbl).Error; err != nil {
 				t.Fatalf("clean table %s: %v", tbl, err)
 			}

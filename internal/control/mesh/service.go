@@ -152,12 +152,14 @@ type Service struct {
 	hub      *signal.Hub
 	clk      clock.Clock
 
-	mu              sync.Mutex
-	challenges      map[string]challengeEntry // base64(nonce) -> entry
-	wakeHook        WakeHook
-	onArchive       func(ctx context.Context, node store.Node)
-	onReadyHooks    []func(ctx context.Context, ev ReadyEvent)
-	onRegisterHooks []func(ctx context.Context, ev OnRegisterEvent)
+	mu                sync.Mutex
+	challenges        map[string]challengeEntry // base64(nonce) -> entry
+	wakeHook          WakeHook
+	onArchiveHooks    []func(ctx context.Context, node store.Node)
+	onReadyHooks      []func(ctx context.Context, ev ReadyEvent)
+	onRegisterHooks   []func(ctx context.Context, ev OnRegisterEvent)
+	onPresenceHooks   []func(ctx context.Context, nodeID uuid.UUID, prevPresence, nextPresence, bootID string)
+	onConnectionHooks []func(ctx context.Context, rec store.ConnectionRecord)
 }
 
 // NewService constructs a mesh.Service.
@@ -187,8 +189,36 @@ func (s *Service) SetWakeHook(fn WakeHook) {
 
 // SetOnArchive installs a callback invoked when a node is archived.
 func (s *Service) SetOnArchive(fn func(ctx context.Context, node store.Node)) {
+	if fn == nil {
+		return
+	}
 	s.mu.Lock()
-	s.onArchive = fn
+	s.onArchiveHooks = append(s.onArchiveHooks, fn)
+	s.mu.Unlock()
+}
+
+// OnArchive registers a callback invoked whenever a node is archived.
+func (s *Service) OnArchive(fn func(ctx context.Context, node store.Node)) {
+	s.SetOnArchive(fn)
+}
+
+// OnPresenceChange registers a callback invoked when a node transitions presence via SetPresence.
+func (s *Service) OnPresenceChange(fn func(ctx context.Context, nodeID uuid.UUID, prevPresence, nextPresence, bootID string)) {
+	if fn == nil {
+		return
+	}
+	s.mu.Lock()
+	s.onPresenceHooks = append(s.onPresenceHooks, fn)
+	s.mu.Unlock()
+}
+
+// OnConnection registers a callback invoked whenever a connection_records row is opened or closed.
+func (s *Service) OnConnection(fn func(ctx context.Context, rec store.ConnectionRecord)) {
+	if fn == nil {
+		return
+	}
+	s.mu.Lock()
+	s.onConnectionHooks = append(s.onConnectionHooks, fn)
 	s.mu.Unlock()
 }
 
@@ -599,7 +629,11 @@ func (s *Service) MarkOffline(ctx context.Context, p auth.Principal, identifier 
 
 // SetPresence updates a node's live presence state (used by instance suspend/wake/stop).
 func (s *Service) SetPresence(ctx context.Context, nodeID uuid.UUID, presence, bootID string) error {
-	st, _, _ := s.presence.GetPresence(ctx, nodeID.String())
+	st, ok, _ := s.presence.GetPresence(ctx, nodeID.String())
+	prevPresence := ""
+	if ok {
+		prevPresence = st.Presence
+	}
 	st.Presence = presence
 	if bootID != "" {
 		st.BootID = bootID
@@ -609,7 +643,18 @@ func (s *Service) SetPresence(ctx context.Context, nodeID uuid.UUID, presence, b
 	if presence == "online" {
 		ttl = 5 * time.Minute
 	}
-	return s.presence.SetPresence(ctx, nodeID.String(), st, ttl)
+	if err := s.presence.SetPresence(ctx, nodeID.String(), st, ttl); err != nil {
+		return err
+	}
+	if prevPresence != presence {
+		s.mu.Lock()
+		hooks := append([]func(context.Context, uuid.UUID, string, string, string){}, s.onPresenceHooks...)
+		s.mu.Unlock()
+		for _, fn := range hooks {
+			fn(ctx, nodeID, prevPresence, presence, st.BootID)
+		}
+	}
+	return nil
 }
 
 // GetPresence retrieves a node's live presence state.
@@ -801,9 +846,9 @@ func (s *Service) ArchiveNode(ctx context.Context, actorID uuid.UUID, isAdmin bo
 		s.hub.Disconnect(n.ID, websocket.ClosePolicyViolation)
 	}
 	s.mu.Lock()
-	cb := s.onArchive
+	archiveHooks := append([]func(context.Context, store.Node){}, s.onArchiveHooks...)
 	s.mu.Unlock()
-	if cb != nil {
+	for _, cb := range archiveHooks {
 		cb(ctx, n)
 	}
 	return s.ToNodeView(ctx, n), nil
@@ -1023,6 +1068,7 @@ func (s *Service) RecordConnection(ctx context.Context, in ConnectionReportInput
 			if in.RTTMs != nil {
 				existing.RTTMs = in.RTTMs
 			}
+			s.notifyConnection(ctx, existing)
 			return existing, nil
 		}
 	}
@@ -1055,7 +1101,17 @@ func (s *Service) RecordConnection(ctx context.Context, in ConnectionReportInput
 	if err := s.db.WithContext(ctx).Create(&rec).Error; err != nil {
 		return store.ConnectionRecord{}, err
 	}
+	s.notifyConnection(ctx, rec)
 	return rec, nil
+}
+
+func (s *Service) notifyConnection(ctx context.Context, rec store.ConnectionRecord) {
+	s.mu.Lock()
+	hooks := append([]func(context.Context, store.ConnectionRecord){}, s.onConnectionHooks...)
+	s.mu.Unlock()
+	for _, fn := range hooks {
+		fn(ctx, rec)
+	}
 }
 
 // ReportMeshAudit translates DeviceNet wire `meshv1.AuditReport` into a genuine `connection_records` write.

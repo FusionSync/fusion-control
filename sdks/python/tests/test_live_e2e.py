@@ -12,8 +12,10 @@ import os
 import secrets
 import socket
 import subprocess
+import threading
 import time
 from collections.abc import Generator
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import httpx
 import pytest
@@ -23,6 +25,7 @@ from fusion_control import (
     AuthenticationError,
     ConflictError,
     FusionClient,
+    HMACWebhookVerifier,
     NotFoundError,
     PermissionDeniedError,
     PolicyCapability,
@@ -159,6 +162,8 @@ def _spawn_control_server(binary_path: str) -> tuple[subprocess.Popen[bytes], st
             "FUSION_CONTROL_DB_DRIVER": "sqlite",
             "FUSION_CONTROL_DB_DSN": ":memory:",
             "FUSION_CONTROL_JWT_SECRET": "sdk-e2e-test-jwt-secret-32-bytes!!",
+            "FUSION_WEBHOOK_ALLOW_PRIVATE_CIDRS": "127.0.0.0/8,::1/128",
+            "FUSION_WEBHOOK_BASE_BACKOFF": "20ms",
         }
     )
     proc = subprocess.Popen(
@@ -414,9 +419,60 @@ def test_live_sync_full_lifecycle_and_i18n(live_control_url: str) -> None:
         assert disabled_err.value.code == "remote_access_disabled"
         assert client.nodes.set_remote_access(node_id, True).allow_remote_access is True
 
-        # Archive node at the end (soft-retire, never hard-deleted)
-        archived = client.nodes.archive(node_id)
-        assert archived.status == "archived"
+        # Signed Webhooks live delivery + Python HMACWebhookVerifier parity
+        hook_secret = "python-e2e-webhook-secret-999"
+        verifier = HMACWebhookVerifier(hook_secret)
+        received_events = []
+
+        class _HookHandler(BaseHTTPRequestHandler):
+            def do_POST(self) -> None:  # noqa: N802
+                length = int(self.headers.get("Content-Length", "0"))
+                body = self.rfile.read(length)
+                ev = verifier.verify_headers(dict(self.headers.items()), body)
+                received_events.append(ev)
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(b"ok")
+
+            def log_message(self, format: str, *args: object) -> None:  # noqa: A002
+                return
+
+        hook_srv = ThreadingHTTPServer(("127.0.0.1", 0), _HookHandler)
+        hook_port = hook_srv.server_address[1]
+        hook_thread = threading.Thread(target=hook_srv.serve_forever, daemon=True)
+        hook_thread.start()
+        try:
+            sub = client.webhooks.create(
+                f"http://127.0.0.1:{hook_port}/events",
+                secret=hook_secret,
+                events=["*"],
+                description="python live e2e receiver",
+            )
+            assert sub.has_secret is True
+            assert sub.secret is None
+
+            test_res = client.webhooks.test(sub.id)
+            assert test_res.status == "delivered"
+            assert test_res.event_type == "webhook.test"
+
+            # Archive node at the end -> triggers real async node.archived signed delivery
+            archived = client.nodes.archive(node_id)
+            assert archived.status == "archived"
+
+            deadline = time.monotonic() + 5.0
+            while time.monotonic() < deadline and not any(
+                e.type == "node.archived" for e in received_events
+            ):
+                time.sleep(0.03)
+            assert any(e.type == "webhook.test" for e in received_events)
+            assert any(e.type == "node.archived" and e.subject == node_id for e in received_events)
+
+            deliveries = client.webhooks.list_deliveries(sub.id, limit=20)
+            assert len(deliveries) >= 2
+            assert client.webhooks.delete(sub.id).ok is True
+        finally:
+            hook_srv.shutdown()
+            hook_srv.server_close()
 
 
 async def test_live_async_client_e2e(live_control_url: str) -> None:

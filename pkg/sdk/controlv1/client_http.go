@@ -120,6 +120,50 @@ func (c *HTTPClient) ListConsoleModules(ctx context.Context) ([]ConsoleModuleNav
 	return resp.Modules, err
 }
 
+// Admin-only Webhook subscription & delivery APIs
+
+func (c *HTTPClient) ListWebhooks(ctx context.Context) ([]WebhookSubscriptionView, error) {
+	var resp struct {
+		Webhooks []WebhookSubscriptionView `json:"webhooks"`
+	}
+	err := c.doJSON(ctx, http.MethodGet, RouteWebhooks, nil, &resp)
+	return resp.Webhooks, err
+}
+
+func (c *HTTPClient) CreateWebhook(ctx context.Context, req CreateWebhookRequest) (WebhookSubscriptionView, error) {
+	var out WebhookSubscriptionView
+	err := c.doJSON(ctx, http.MethodPost, RouteWebhooks, req, &out)
+	return out, err
+}
+
+func (c *HTTPClient) UpdateWebhook(ctx context.Context, webhookID string, req UpdateWebhookRequest) (WebhookSubscriptionView, error) {
+	var out WebhookSubscriptionView
+	err := c.doJSON(ctx, http.MethodPatch, "/v1/webhooks/"+url.PathEscape(webhookID), req, &out)
+	return out, err
+}
+
+func (c *HTTPClient) DeleteWebhook(ctx context.Context, webhookID string) error {
+	return c.doJSON(ctx, http.MethodDelete, "/v1/webhooks/"+url.PathEscape(webhookID), nil, nil)
+}
+
+func (c *HTTPClient) TestWebhook(ctx context.Context, webhookID string) (WebhookDeliveryView, error) {
+	var out WebhookDeliveryView
+	err := c.doJSON(ctx, http.MethodPost, "/v1/webhooks/"+url.PathEscape(webhookID)+"/test", nil, &out)
+	return out, err
+}
+
+func (c *HTTPClient) ListWebhookDeliveries(ctx context.Context, webhookID string, limit int) ([]WebhookDeliveryView, error) {
+	path := "/v1/webhooks/" + url.PathEscape(webhookID) + "/deliveries"
+	if limit > 0 {
+		path += fmt.Sprintf("?limit=%d", limit)
+	}
+	var resp struct {
+		Deliveries []WebhookDeliveryView `json:"deliveries"`
+	}
+	err := c.doJSON(ctx, http.MethodGet, path, nil, &resp)
+	return resp.Deliveries, err
+}
+
 // Optional compute module APIs (FUSION_MODULE_COMPUTE=true)
 
 func (c *HTTPClient) ListInstances(ctx context.Context) ([]InstanceView, error) {

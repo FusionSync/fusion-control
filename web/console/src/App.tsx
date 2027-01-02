@@ -17,6 +17,7 @@ import { RelaysPage } from './pages/RelaysPage';
 import { SetupPage } from './pages/SetupPage';
 import { TopologyPage } from './pages/TopologyPage';
 import { UsersPage } from './pages/UsersPage';
+import { WebhooksPage } from './pages/WebhooksPage';
 
 function UnauthenticatedRedirect() {
   const location = useLocation();
@@ -75,6 +76,7 @@ export function App() {
             <Route path="/mesh/relays" element={<RelaysPage />} />
             <Route path="/access/policies" element={<PoliciesPage />} />
             <Route path="/access/capabilities" element={<CapabilitiesPage />} />
+            <Route path="/access/webhooks" element={<WebhooksPage />} />
             <Route path="/users" element={<UsersPage />} />
             <Route path="/network" element={<Navigate to="/mesh/connections" replace />} />
             <Route path="/policies" element={<Navigate to="/access/policies" replace />} />

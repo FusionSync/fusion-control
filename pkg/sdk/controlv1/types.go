@@ -61,7 +61,13 @@ const (
 	// 7. Console Extension Navigation
 	RouteConsoleModules = "/v1/console/modules"
 
-	// 8. Optional Compute Module (enabled via FUSION_MODULE_COMPUTE=true)
+	// 8. Webhooks (Admin-only signed async event subscriptions)
+	RouteWebhooks          = "/v1/webhooks"
+	RouteWebhook           = "/v1/webhooks/{id}"
+	RouteWebhookTest       = "/v1/webhooks/{id}/test"
+	RouteWebhookDeliveries = "/v1/webhooks/{id}/deliveries"
+
+	// 9. Optional Compute Module (enabled via FUSION_MODULE_COMPUTE=true)
 	RouteInstances       = "/v1/instances"
 	RouteInstance        = "/v1/instances/{id}"
 	RouteInstanceStart   = "/v1/instances/{id}/start"
@@ -303,13 +309,18 @@ type HostView struct {
 	LastHeartbeat time.Time    `json:"lastHeartbeat"`
 }
 
-// WebhookEventType / headers kept as neutral SDK constants for optional receivers.
+// WebhookEventType identifies a signed control-plane webhook event.
 type WebhookEventType string
 
 const (
-	EventNodeOnline   WebhookEventType = "node.online"
-	EventNodeOffline  WebhookEventType = "node.offline"
-	EventNodeArchived WebhookEventType = "node.archived"
+	EventNodeRegistered   WebhookEventType = "node.registered"
+	EventNodeOnline       WebhookEventType = "node.online"
+	EventNodeOffline      WebhookEventType = "node.offline"
+	EventNodeArchived     WebhookEventType = "node.archived"
+	EventPolicyChanged    WebhookEventType = "policy.changed"
+	EventConnectionOpened WebhookEventType = "connection.opened"
+	EventConnectionClosed WebhookEventType = "connection.closed"
+	EventWebhookTest      WebhookEventType = "webhook.test"
 )
 
 const (
@@ -318,10 +329,58 @@ const (
 	HeaderWebhookSignature = "X-Fusion-Webhook-Signature"
 )
 
+// WebhookEvent is the canonical JSON envelope delivered to webhook subscribers.
 type WebhookEvent struct {
 	ID         string           `json:"id"`
 	Type       WebhookEventType `json:"type"`
 	OccurredAt time.Time        `json:"occurredAt"`
 	Subject    string           `json:"subject"`
 	Data       json.RawMessage  `json:"data,omitempty"`
+}
+
+// WebhookSubscriptionView represents a persisted webhook subscription returned by /v1/webhooks.
+// Secret is never returned in GET/LIST/PATCH responses; it is returned once on POST only when auto-generated.
+type WebhookSubscriptionView struct {
+	ID          string    `json:"id"`
+	URL         string    `json:"url"`
+	Events      []string  `json:"events"`
+	Enabled     bool      `json:"enabled"`
+	Description string    `json:"description"`
+	HasSecret   bool      `json:"hasSecret"`
+	Secret      string    `json:"secret,omitempty"`
+	CreatedAt   time.Time `json:"createdAt"`
+	UpdatedAt   time.Time `json:"updatedAt"`
+}
+
+// CreateWebhookRequest creates a webhook subscription via POST /v1/webhooks.
+type CreateWebhookRequest struct {
+	URL         string   `json:"url"`
+	Secret      string   `json:"secret,omitempty"`
+	Events      []string `json:"events,omitempty"`
+	Enabled     *bool    `json:"enabled,omitempty"`
+	Description string   `json:"description,omitempty"`
+}
+
+// UpdateWebhookRequest modifies a webhook subscription via PATCH /v1/webhooks/{id}.
+type UpdateWebhookRequest struct {
+	URL         *string  `json:"url,omitempty"`
+	Secret      *string  `json:"secret,omitempty"`
+	Events      []string `json:"events,omitempty"`
+	Enabled     *bool    `json:"enabled,omitempty"`
+	Description *string  `json:"description,omitempty"`
+}
+
+// WebhookDeliveryView represents one delivery log entry returned by /v1/webhooks/{id}/deliveries and /test.
+type WebhookDeliveryView struct {
+	ID             string     `json:"id"`
+	SubscriptionID string     `json:"subscriptionId"`
+	EventID        string     `json:"eventId"`
+	EventType      string     `json:"eventType"`
+	Status         string     `json:"status"`
+	Attempt        int        `json:"attempt"`
+	HTTPStatus     *int       `json:"httpStatus,omitempty"`
+	Error          string     `json:"error,omitempty"`
+	NextRetryAt    *time.Time `json:"nextRetryAt,omitempty"`
+	DeliveredAt    *time.Time `json:"deliveredAt,omitempty"`
+	CreatedAt      time.Time  `json:"createdAt"`
 }

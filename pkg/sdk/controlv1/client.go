@@ -13,6 +13,14 @@ type Client interface {
 	ListRelays(ctx context.Context) ([]RelayView, error)
 	ListConsoleModules(ctx context.Context) ([]ConsoleModuleNav, error)
 
+	// Admin-only Webhook subscription & delivery APIs
+	ListWebhooks(ctx context.Context) ([]WebhookSubscriptionView, error)
+	CreateWebhook(ctx context.Context, req CreateWebhookRequest) (WebhookSubscriptionView, error)
+	UpdateWebhook(ctx context.Context, webhookID string, req UpdateWebhookRequest) (WebhookSubscriptionView, error)
+	DeleteWebhook(ctx context.Context, webhookID string) error
+	TestWebhook(ctx context.Context, webhookID string) (WebhookDeliveryView, error)
+	ListWebhookDeliveries(ctx context.Context, webhookID string, limit int) ([]WebhookDeliveryView, error)
+
 	// Optional compute module APIs (FUSION_MODULE_COMPUTE=true)
 	ListInstances(ctx context.Context) ([]InstanceView, error)
 	CreateInstance(ctx context.Context, req CreateInstanceRequest) (InstanceView, error)

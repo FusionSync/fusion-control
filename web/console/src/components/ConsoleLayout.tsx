@@ -31,6 +31,7 @@ import {
   Terminal,
   User as UserIcon,
   Users,
+  Webhook,
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { api } from '../api';
@@ -68,6 +69,7 @@ const ADMIN_GROUPS: NavGroup[] = [
       { labelKey: 'nav.policyRules', path: '/access/policies', icon: ShieldCheck },
       { labelKey: 'nav.capabilities', path: '/access/capabilities', icon: BookOpen },
       { labelKey: 'nav.authKeys', path: '/auth-keys', icon: KeyRound },
+      { labelKey: 'nav.webhooks', path: '/access/webhooks', icon: Webhook },
     ],
   },
 ];

@@ -59,6 +59,12 @@ func Defaults() Config {
 			VerifyEnabled:   false,
 			VerifyMatchMode: DERPVerifyModeExtraOrPubkey,
 		},
+		Webhooks: WebhookConfig{
+			Workers:     4,
+			MaxAttempts: 5,
+			BaseBackoff: 1 * time.Second,
+			Timeout:     10 * time.Second,
+		},
 		Modules: ModulesConfig{
 			Compute: ComputeModuleConfig{
 				Enabled:        false,
@@ -255,6 +261,51 @@ func LoadFrom(lookup func(string) (string, bool)) (Config, error) {
 		cfg.DERP.VerifyMatchMode = DERPVerifyModeExtraOrPubkey
 	}
 
+	// Webhook async dispatcher, static env bootstrap, and SSRF allowlist.
+	if v, ok := lookup("FUSION_WEBHOOK_URL"); ok && strings.TrimSpace(v) != "" {
+		cfg.Webhooks.BootstrapURL = strings.TrimSpace(v)
+	}
+	if v, ok := lookup("FUSION_WEBHOOK_SECRET"); ok && strings.TrimSpace(v) != "" {
+		cfg.Webhooks.BootstrapSecret = strings.TrimSpace(v)
+	}
+	if v, ok := lookup("FUSION_WEBHOOK_SECRET_FILE"); ok && strings.TrimSpace(v) != "" {
+		cfg.Webhooks.BootstrapSecretFile = strings.TrimSpace(v)
+	}
+	if v, ok := lookup("FUSION_WEBHOOK_EVENTS"); ok && strings.TrimSpace(v) != "" {
+		cfg.Webhooks.BootstrapEvents = splitCSV(v)
+	}
+	if v, ok := lookup("FUSION_WEBHOOK_ALLOW_PRIVATE_CIDRS"); ok && strings.TrimSpace(v) != "" {
+		cfg.Webhooks.AllowPrivateCIDRs = splitCSV(v)
+	}
+	if v, ok := lookup("FUSION_WEBHOOK_WORKERS"); ok && strings.TrimSpace(v) != "" {
+		n, err := strconv.Atoi(strings.TrimSpace(v))
+		if err != nil || n <= 0 {
+			return Config{}, fmt.Errorf("%w: FUSION_WEBHOOK_WORKERS must be > 0", ErrInvalidConfig)
+		}
+		cfg.Webhooks.Workers = n
+	}
+	if v, ok := lookup("FUSION_WEBHOOK_MAX_ATTEMPTS"); ok && strings.TrimSpace(v) != "" {
+		n, err := strconv.Atoi(strings.TrimSpace(v))
+		if err != nil || n <= 0 {
+			return Config{}, fmt.Errorf("%w: FUSION_WEBHOOK_MAX_ATTEMPTS must be > 0", ErrInvalidConfig)
+		}
+		cfg.Webhooks.MaxAttempts = n
+	}
+	if v, ok := lookup("FUSION_WEBHOOK_BASE_BACKOFF"); ok && strings.TrimSpace(v) != "" {
+		d, err := time.ParseDuration(strings.TrimSpace(v))
+		if err != nil || d <= 0 {
+			return Config{}, fmt.Errorf("%w: FUSION_WEBHOOK_BASE_BACKOFF: invalid duration", ErrInvalidConfig)
+		}
+		cfg.Webhooks.BaseBackoff = d
+	}
+	if v, ok := lookup("FUSION_WEBHOOK_TIMEOUT"); ok && strings.TrimSpace(v) != "" {
+		d, err := time.ParseDuration(strings.TrimSpace(v))
+		if err != nil || d <= 0 {
+			return Config{}, fmt.Errorf("%w: FUSION_WEBHOOK_TIMEOUT: invalid duration", ErrInvalidConfig)
+		}
+		cfg.Webhooks.Timeout = d
+	}
+
 	// Optional built-in compute module (FUSION_MODULE_COMPUTE=true, default false).
 	if v, ok := lookup("FUSION_MODULE_COMPUTE"); ok && strings.TrimSpace(v) != "" {
 		b, err := strconv.ParseBool(strings.TrimSpace(v))
@@ -349,6 +400,18 @@ func Validate(cfg Config) error {
 	case "", DERPVerifyModeExtraOrPubkey, DERPVerifyModeExtraOnly:
 	default:
 		return fmt.Errorf("%w: unsupported derp.verifyMatchMode %q", ErrInvalidConfig, cfg.DERP.VerifyMatchMode)
+	}
+	if cfg.Webhooks.Workers < 0 {
+		return fmt.Errorf("%w: webhooks.workers must be >= 0", ErrInvalidConfig)
+	}
+	if cfg.Webhooks.MaxAttempts < 0 {
+		return fmt.Errorf("%w: webhooks.maxAttempts must be >= 0", ErrInvalidConfig)
+	}
+	if cfg.Webhooks.BaseBackoff < 0 {
+		return fmt.Errorf("%w: webhooks.baseBackoff must be >= 0", ErrInvalidConfig)
+	}
+	if cfg.Webhooks.Timeout < 0 {
+		return fmt.Errorf("%w: webhooks.timeout must be >= 0", ErrInvalidConfig)
 	}
 	for _, prefix := range cfg.CompatPrefixes {
 		if !strings.HasPrefix(prefix, "/") {

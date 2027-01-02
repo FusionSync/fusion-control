@@ -54,8 +54,22 @@ from fusion_control.models import (
     SetupStatus,
     User,
     UserStatus,
+    WebhookDelivery,
+    WebhookDeliveryStatus,
+    WebhookEvent,
+    WebhookEventType,
+    WebhookSubscription,
 )
 from fusion_control.resources import UNSET
+from fusion_control.webhook import (
+    HEADER_WEBHOOK_ID,
+    HEADER_WEBHOOK_SIGNATURE,
+    HEADER_WEBHOOK_TIMESTAMP,
+    WEBHOOK_EVENT_TYPES,
+    HMACWebhookVerifier,
+    WebhookTimestampSkewError,
+    WebhookVerificationError,
+)
 
 __version__ = "1.0.0"
 
@@ -74,6 +88,10 @@ __all__ = [
     "DomainCapabilities",
     "FusionApiError",
     "FusionClient",
+    "HEADER_WEBHOOK_ID",
+    "HEADER_WEBHOOK_SIGNATURE",
+    "HEADER_WEBHOOK_TIMESTAMP",
+    "HMACWebhookVerifier",
     "HealthStatus",
     "HostCapacity",
     "HostNode",
@@ -113,5 +131,13 @@ __all__ = [
     "User",
     "UserStatus",
     "ValidationError",
+    "WEBHOOK_EVENT_TYPES",
+    "WebhookDelivery",
+    "WebhookDeliveryStatus",
+    "WebhookEvent",
+    "WebhookEventType",
+    "WebhookSubscription",
+    "WebhookTimestampSkewError",
+    "WebhookVerificationError",
     "__version__",
 ]

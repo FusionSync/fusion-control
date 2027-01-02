@@ -2,10 +2,11 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createHash, generateKeyPairSync, randomBytes, sign } from 'node:crypto';
 import { existsSync } from 'node:fs';
+import http from 'node:http';
 import net from 'node:net';
 import test from 'node:test';
 
-import { FusionControlClient, isFusionApiError } from '../dist/index.js';
+import { FusionControlClient, HMACWebhookVerifier, isFusionApiError } from '../dist/index.js';
 
 function findFreePort() {
   return new Promise((resolve, reject) => {
@@ -44,6 +45,8 @@ async function startLiveControlServer(binaryPath) {
       FUSION_CONTROL_DB_DRIVER: 'sqlite',
       FUSION_CONTROL_DB_DSN: ':memory:',
       FUSION_CONTROL_JWT_SECRET: 'node-sdk-e2e-jwt-secret-32-bytes!!',
+      FUSION_WEBHOOK_ALLOW_PRIVATE_CIDRS: '127.0.0.0/8,::1/128',
+      FUSION_WEBHOOK_BASE_BACKOFF: '20ms',
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
@@ -344,8 +347,54 @@ test(
       const reenabledNode = await client.nodes.setRemoteAccess(nodeId, true);
       assert.equal(reenabledNode.allowRemoteAccess, true);
 
-      // Archive node (soft-retire)
-      assert.equal((await client.nodes.archive(nodeId)).status, 'archived');
+      // 9. Signed Webhooks: create subscription, test delivery, verify live signed event via HMACWebhookVerifier
+      const hookSecret = 'node-e2e-webhook-secret-999';
+      const verifier = new HMACWebhookVerifier(hookSecret);
+      const receivedEvents = [];
+      const hookServer = http.createServer((req, res) => {
+        const chunks = [];
+        req.on('data', (c) => chunks.push(c));
+        req.on('end', () => {
+          const rawBody = Buffer.concat(chunks);
+          const verified = verifier.verifyHeaders(req.headers, rawBody);
+          receivedEvents.push(verified);
+          res.writeHead(200);
+          res.end('ok');
+        });
+      });
+      await new Promise((resolve) => hookServer.listen(0, '127.0.0.1', resolve));
+      const hookPort = hookServer.address().port;
+
+      try {
+        const sub = await client.webhooks.create({
+          url: `http://127.0.0.1:${hookPort}/events`,
+          secret: hookSecret,
+          events: ['*'],
+          description: 'node live e2e receiver',
+        });
+        assert.equal(sub.hasSecret, true);
+        assert.equal(sub.secret, undefined);
+
+        const testRes = await client.webhooks.test(sub.id);
+        assert.equal(testRes.status, 'delivered');
+        assert.equal(testRes.eventType, 'webhook.test');
+
+        // Archive node (soft-retire) -> triggers real async node.archived signed delivery
+        assert.equal((await client.nodes.archive(nodeId)).status, 'archived');
+
+        const deadline = Date.now() + 5000;
+        while (Date.now() < deadline && !receivedEvents.some((e) => e.type === 'node.archived')) {
+          await new Promise((r) => setTimeout(r, 30));
+        }
+        assert.equal(receivedEvents.some((e) => e.type === 'webhook.test'), true);
+        assert.equal(receivedEvents.some((e) => e.type === 'node.archived' && e.subject === nodeId), true);
+
+        const deliveries = await client.webhooks.listDeliveries(sub.id, { limit: 20 });
+        assert.equal(deliveries.length >= 2, true);
+        assert.equal((await client.webhooks.delete(sub.id)).ok, true);
+      } finally {
+        await new Promise((resolve) => hookServer.close(resolve));
+      }
     } finally {
       if (server) {
         await server.stop();

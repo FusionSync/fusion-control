@@ -17,6 +17,17 @@ PolicySource = Literal["admin", "external", "owner"]
 PolicySubjectType = Literal["user", "any"]
 PolicyResourceType = str
 PolicyEffect = Literal["allow", "deny"]
+WebhookEventType = Literal[
+    "node.registered",
+    "node.online",
+    "node.offline",
+    "node.archived",
+    "policy.changed",
+    "connection.opened",
+    "connection.closed",
+    "webhook.test",
+]
+WebhookDeliveryStatus = Literal["pending", "retrying", "delivered", "dead_letter"]
 
 
 class FusionModel(BaseModel):
@@ -504,3 +515,58 @@ class HostNode(FusionModel):
     memory_used_mib: int | None = Field(default=None, alias="memoryUsedMib")
     memory_cap_mib: int | None = Field(default=None, alias="memoryCapMib")
     last_heartbeat: datetime = Field(alias="lastHeartbeat")
+
+
+# ---------------------------------------------------------------------------
+# 9. Signed Async Webhooks (Admin-only)
+# ---------------------------------------------------------------------------
+
+
+class WebhookEvent(FusionModel):
+    """Canonical signed webhook JSON envelope delivered by fusion-control."""
+
+    id: str
+    type: str
+    occurred_at: datetime = Field(alias="occurredAt")
+    subject: str
+    data: dict[str, Any] = Field(default_factory=dict)
+
+    @field_validator("data", mode="before")
+    @classmethod
+    def _coerce_data(cls, value: Any) -> dict[str, Any]:
+        return {} if value is None else value
+
+
+class WebhookSubscription(FusionModel):
+    """Persisted webhook subscription returned by /v1/webhooks."""
+
+    id: str
+    url: str
+    events: list[str] = Field(default_factory=list)
+    enabled: bool = True
+    description: str = ""
+    has_secret: bool = Field(default=True, alias="hasSecret")
+    secret: str | None = None
+    created_at: datetime = Field(alias="createdAt")
+    updated_at: datetime = Field(alias="updatedAt")
+
+    @field_validator("events", mode="before")
+    @classmethod
+    def _coerce_events(cls, value: Any) -> list[str]:
+        return [] if value is None else value
+
+
+class WebhookDelivery(FusionModel):
+    """Delivery attempt audit entry returned by /v1/webhooks/{id}/deliveries and /test."""
+
+    id: str
+    subscription_id: str = Field(alias="subscriptionId")
+    event_id: str = Field(alias="eventId")
+    event_type: str = Field(alias="eventType")
+    status: WebhookDeliveryStatus
+    attempt: int = 0
+    http_status: int | None = Field(default=None, alias="httpStatus")
+    error: str = ""
+    next_retry_at: datetime | None = Field(default=None, alias="nextRetryAt")
+    delivered_at: datetime | None = Field(default=None, alias="deliveredAt")
+    created_at: datetime = Field(alias="createdAt")

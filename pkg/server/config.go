@@ -22,6 +22,7 @@ type Config struct {
 	Auth           AuthConfig
 	Relays         RelaySeedConfig
 	DERP           DERPConfig
+	Webhooks       WebhookConfig
 	Modules        ModulesConfig
 	CompatPrefixes []string
 }
@@ -104,6 +105,19 @@ type DERPConfig struct {
 	VerifyMatchMode string // "extra_or_pubkey" (default) | "extra_only"
 }
 
+// WebhookConfig configures the async signed webhook dispatcher and static env bootstrap.
+type WebhookConfig struct {
+	BootstrapURL        string
+	BootstrapSecret     string
+	BootstrapSecretFile string
+	BootstrapEvents     []string
+	AllowPrivateCIDRs   []string
+	Workers             int
+	MaxAttempts         int
+	BaseBackoff         time.Duration
+	Timeout             time.Duration
+}
+
 // DefaultConfig returns a valid Config populated with safe defaults (in-memory SQLite).
 func DefaultConfig() Config {
 	return fromInternalConfig(config.Defaults())
@@ -181,6 +195,17 @@ func fromInternalConfig(c config.Config) Config {
 			VerifyToken:     c.DERP.VerifyToken,
 			VerifyMatchMode: c.DERP.VerifyMatchMode,
 		},
+		Webhooks: WebhookConfig{
+			BootstrapURL:        c.Webhooks.BootstrapURL,
+			BootstrapSecret:     c.Webhooks.BootstrapSecret,
+			BootstrapSecretFile: c.Webhooks.BootstrapSecretFile,
+			BootstrapEvents:     append([]string(nil), c.Webhooks.BootstrapEvents...),
+			AllowPrivateCIDRs:   append([]string(nil), c.Webhooks.AllowPrivateCIDRs...),
+			Workers:             c.Webhooks.Workers,
+			MaxAttempts:         c.Webhooks.MaxAttempts,
+			BaseBackoff:         c.Webhooks.BaseBackoff,
+			Timeout:             c.Webhooks.Timeout,
+		},
 		Modules: ModulesConfig{
 			Compute: ComputeModuleConfig{
 				Enabled:             c.Modules.Compute.Enabled,
@@ -246,6 +271,18 @@ func toInternalConfig(c Config) config.Config {
 	if c.DERP.VerifyMatchMode == "" {
 		c.DERP.VerifyMatchMode = def.DERP.VerifyMatchMode
 	}
+	if c.Webhooks.Workers <= 0 {
+		c.Webhooks.Workers = def.Webhooks.Workers
+	}
+	if c.Webhooks.MaxAttempts <= 0 {
+		c.Webhooks.MaxAttempts = def.Webhooks.MaxAttempts
+	}
+	if c.Webhooks.BaseBackoff <= 0 {
+		c.Webhooks.BaseBackoff = def.Webhooks.BaseBackoff
+	}
+	if c.Webhooks.Timeout <= 0 {
+		c.Webhooks.Timeout = def.Webhooks.Timeout
+	}
 	if c.Modules.Compute.LeaseTTL <= 0 {
 		c.Modules.Compute.LeaseTTL = def.Modules.Compute.LeaseTTL
 	}
@@ -306,6 +343,17 @@ func toInternalConfig(c Config) config.Config {
 			VerifyTokenFile: c.DERP.VerifyTokenFile,
 			VerifyToken:     c.DERP.VerifyToken,
 			VerifyMatchMode: c.DERP.VerifyMatchMode,
+		},
+		Webhooks: config.WebhookConfig{
+			BootstrapURL:        c.Webhooks.BootstrapURL,
+			BootstrapSecret:     c.Webhooks.BootstrapSecret,
+			BootstrapSecretFile: c.Webhooks.BootstrapSecretFile,
+			BootstrapEvents:     append([]string(nil), c.Webhooks.BootstrapEvents...),
+			AllowPrivateCIDRs:   append([]string(nil), c.Webhooks.AllowPrivateCIDRs...),
+			Workers:             c.Webhooks.Workers,
+			MaxAttempts:         c.Webhooks.MaxAttempts,
+			BaseBackoff:         c.Webhooks.BaseBackoff,
+			Timeout:             c.Webhooks.Timeout,
 		},
 		Modules: config.ModulesConfig{
 			Compute: config.ComputeModuleConfig{

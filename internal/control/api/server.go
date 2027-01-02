@@ -20,6 +20,7 @@ import (
 	"github.com/FusionSync/fusion-control/internal/control/policy"
 	"github.com/FusionSync/fusion-control/internal/control/signal"
 	"github.com/FusionSync/fusion-control/internal/control/store"
+	"github.com/FusionSync/fusion-control/internal/control/webhook"
 	"github.com/FusionSync/fusion-control/pkg/sdk/controlv1"
 	"github.com/FusionSync/fusion-control/pkg/sdk/meshv1"
 )
@@ -39,6 +40,7 @@ type Deps struct {
 	ICE               *ice.Service
 	Policy            *policy.Engine
 	Signal            *signal.Hub
+	Webhooks          *webhook.Service
 	I18n              *ctli18n.Catalog
 	CompatPrefixes    []string
 	Readiness         ReadinessChecker
@@ -291,6 +293,14 @@ func (s *Server) registerRoutes() {
 
 		// 7. Console Extension Navigation
 		authed.GET("/console/modules", s.handleListConsoleModules)
+
+		// 8. Admin-Only Signed Webhooks
+		admin.GET("/webhooks", s.handleListWebhooks)
+		admin.POST("/webhooks", s.handleCreateWebhook)
+		admin.PATCH("/webhooks/:id", s.handleUpdateWebhook)
+		admin.DELETE("/webhooks/:id", s.handleDeleteWebhook)
+		admin.POST("/webhooks/:id/test", s.handleTestWebhook)
+		admin.GET("/webhooks/:id/deliveries", s.handleListWebhookDeliveries)
 	}
 
 	// DeviceNet client wire protocol mounted at /v1/mesh + optional compat prefixes (e.g. /client).
@@ -479,6 +489,12 @@ func mapDomainErr(c *gin.Context, err error) {
 		writeLocalizedErr(c, http.StatusNotFound, "not_found", "err.relay_not_found", nil, err.Error())
 	case errors.Is(err, policy.ErrRuleNotFound):
 		writeLocalizedErr(c, http.StatusNotFound, "not_found", "err.policy_not_found", nil, err.Error())
+	case errors.Is(err, webhook.ErrSubscriptionNotFound):
+		writeLocalizedErr(c, http.StatusNotFound, "not_found", "err.webhook_not_found", nil, err.Error())
+	case errors.Is(err, webhook.ErrURLBlocked):
+		writeLocalizedErr(c, http.StatusBadRequest, "webhook_url_blocked", "err.webhook_url_blocked", map[string]any{"Detail": err.Error()}, err.Error())
+	case errors.Is(err, webhook.ErrInvalidInput):
+		writeLocalizedErr(c, http.StatusBadRequest, "validation_error", "err.validation_error", map[string]any{"Detail": err.Error()}, err.Error())
 	case errors.Is(err, policy.ErrRuleConflict):
 		writeLocalizedErr(c, http.StatusConflict, "conflict", "err.policy_conflict", nil, err.Error())
 	case errors.Is(err, mesh.ErrStaleBoot):

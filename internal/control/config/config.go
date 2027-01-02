@@ -11,6 +11,7 @@ type Config struct {
 	Auth           AuthConfig
 	Relays         RelaySeedConfig
 	DERP           DERPConfig
+	Webhooks       WebhookConfig
 	Modules        ModulesConfig
 	CompatPrefixes []string // e.g. ["/client"]; empty disables compat
 }
@@ -93,4 +94,18 @@ type DERPConfig struct {
 	VerifyTokenFile string // FUSION_CONTROL_DERP_VERIFY_TOKEN_FILE
 	VerifyToken     string // FUSION_CONTROL_DERP_VERIFY_TOKEN
 	VerifyMatchMode string // FUSION_CONTROL_DERP_VERIFY_MODE: "extra_or_pubkey" (default) | "extra_only"
+}
+
+// WebhookConfig configures the async signed webhook dispatcher, static env bootstrap,
+// SSRF private-CIDR allowlist, and retry behavior.
+type WebhookConfig struct {
+	BootstrapURL        string        // FUSION_WEBHOOK_URL
+	BootstrapSecret     string        // FUSION_WEBHOOK_SECRET
+	BootstrapSecretFile string        // FUSION_WEBHOOK_SECRET_FILE
+	BootstrapEvents     []string      // FUSION_WEBHOOK_EVENTS (default ["*"] when URL is set)
+	AllowPrivateCIDRs   []string      // FUSION_WEBHOOK_ALLOW_PRIVATE_CIDRS (empty blocks all loopback/private IPs)
+	Workers             int           // FUSION_WEBHOOK_WORKERS (default 4)
+	MaxAttempts         int           // FUSION_WEBHOOK_MAX_ATTEMPTS (default 5)
+	BaseBackoff         time.Duration // FUSION_WEBHOOK_BASE_BACKOFF (default 1s)
+	Timeout             time.Duration // FUSION_WEBHOOK_TIMEOUT (default 10s)
 }
