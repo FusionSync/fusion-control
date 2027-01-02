@@ -47,6 +47,14 @@ type DomainHandler interface {
 	EnrichTicket(ctx context.Context, req TicketRequest, decision EvalDecision, claims map[string]any) error
 }
 
+// ConditionIntersector is an optional interface that a DomainHandler may implement
+// to customize how structured and extra conditions are intersected across multiple
+// matched Allow rules. Handlers may call policy.IntersectConditions to combine standard
+// fields and layer domain-specific semantics on Conditions.Extra.
+type ConditionIntersector interface {
+	IntersectConditions(ctx context.Context, current, next Conditions) (Conditions, bool)
+}
+
 // BaseDomainHandler provides safe default implementations of DomainHandler so capability
 // modules can embed it and override only the hooks they need.
 type BaseDomainHandler struct{}

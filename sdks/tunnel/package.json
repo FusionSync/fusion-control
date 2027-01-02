@@ -1,0 +1,69 @@
+{
+  "name": "@fusionsync/tunnel",
+  "version": "1.0.0",
+  "description": "Standalone zero-trust TCP port forwarding (/fusion/tcp-forward/1.0.0) and RFC 1928 SOCKS5 CONNECT proxy (/fusion/socks5/1.0.0) over @fusionsync/devicenet channels, governed by @fusionsync/gatekeeper.",
+  "type": "module",
+  "license": "Apache-2.0",
+  "author": "Ryan Carter <fusyn.top@gmail.com>",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "sideEffects": false,
+  "main": "./dist/index.cjs",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "import": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "require": {
+        "types": "./dist/index.d.cts",
+        "default": "./dist/index.cjs"
+      }
+    }
+  },
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/FusionSync/fusion-control.git",
+    "directory": "sdks/tunnel"
+  },
+  "homepage": "https://github.com/FusionSync/fusion-control/tree/main/sdks/tunnel#readme",
+  "bugs": {
+    "url": "https://github.com/FusionSync/fusion-control/issues"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "build": "tsup",
+    "prepack": "npm run typecheck && npm run build",
+    "test": "node --test test/*.test.mjs"
+  },
+  "keywords": [
+    "fusion-control",
+    "devicenet",
+    "tunnel",
+    "tcp-forward",
+    "socks5",
+    "zero-trust",
+    "typescript"
+  ],
+  "dependencies": {
+    "@fusionsync/gatekeeper": "^1.0.0"
+  },
+  "peerDependencies": {
+    "@fusionsync/devicenet": "^0.1.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "tsup": "^8.3.5",
+    "typescript": "^5.7.2"
+  }
+}

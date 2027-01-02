@@ -891,6 +891,42 @@ components:
         status: { type: string, enum: [active, closed, rejected] }
         closeReason: { type: string }
         endedAt: { type: string, format: date-time }
+    PolicyConditions:
+      type: object
+      additionalProperties: true
+      properties:
+        paths: { type: array, items: { type: string } }
+        readonly: { type: boolean }
+        session_id: { type: string }
+        session_ids: { type: array, items: { type: string } }
+        allowed_cidrs: { type: array, items: { type: string } }
+        allowed_ports: { type: array, items: { type: string } }
+        max_connections: { type: integer, minimum: 1 }
+    PolicyTicketActionRule:
+      type: object
+      properties:
+        action: { type: string }
+        effect: { type: string, enum: [allow, deny] }
+        reason: { type: string }
+        conditions: { $ref: "#/components/schemas/PolicyConditions" }
+    PolicyTicketClaims:
+      type: object
+      properties:
+        domain: { type: string }
+        node_id: { type: string }
+        owner_id: { type: string }
+        is_owner: { type: boolean }
+        revocation_epoch: { type: integer }
+        session_id: { type: string }
+        allow: { type: array, items: { type: string } }
+        deny: { type: array, items: { type: string } }
+        conditions: { $ref: "#/components/schemas/PolicyConditions" }
+        rules: { type: array, items: { $ref: "#/components/schemas/PolicyTicketActionRule" } }
+        domain_claims: { type: object, additionalProperties: true }
+        sub: { type: string }
+        jti: { type: string }
+        iat: { type: integer }
+        exp: { type: integer }
     PolicyRuleView:
       type: object
       properties:
@@ -903,7 +939,7 @@ components:
         resourceId: { type: string }
         action: { type: string }
         effect: { type: string, enum: [allow, deny] }
-        conditions: { type: object }
+        conditions: { $ref: "#/components/schemas/PolicyConditions" }
         expiresAt: { type: string, format: date-time }
         extra: { type: object }
         createdAt: { type: string, format: date-time }

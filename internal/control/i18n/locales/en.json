@@ -64,5 +64,13 @@
   "cap.mesh.signal.label": "Exchange Signals",
   "cap.mesh.signal.description": "Exchange signaling envelopes with peer",
   "cap.mesh.relay.label": "Relay Traffic",
-  "cap.mesh.relay.description": "Use DERP or TURN relay toward peer"
+  "cap.mesh.relay.description": "Use DERP or TURN relay toward peer",
+
+  "cap.domain.tunnel.description": "Peer-to-peer TCP port forwarding and SOCKS5 proxy tunnels",
+  "cap.tunnel.*.label": "All Tunnel Actions",
+  "cap.tunnel.*.description": "All TCP port forwarding and SOCKS5 tunnel actions",
+  "cap.tunnel.tunnel:tcp.label": "TCP Port Forward",
+  "cap.tunnel.tunnel:tcp.description": "Establish point-to-point TCP port forwarding tunnels",
+  "cap.tunnel.tunnel:socks5.label": "SOCKS5 Proxy",
+  "cap.tunnel.tunnel:socks5.description": "Establish RFC 1928 SOCKS5 CONNECT proxy tunnels"
 }

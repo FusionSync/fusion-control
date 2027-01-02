@@ -218,6 +218,45 @@ type PolicyRuleView struct {
 	UpdatedAt    time.Time       `json:"updatedAt"`
 }
 
+// PolicyConditions represents structured fine-grained policy constraints emitted in signed tickets.
+type PolicyConditions struct {
+	Paths          []string       `json:"paths,omitempty"`
+	ReadOnly       *bool          `json:"readonly,omitempty"`
+	SessionID      string         `json:"session_id,omitempty"`
+	SessionIDs     []string       `json:"session_ids,omitempty"`
+	AllowedCIDRs   []string       `json:"allowed_cidrs,omitempty"`
+	AllowedPorts   []string       `json:"allowed_ports,omitempty"`
+	MaxConnections *int           `json:"max_connections,omitempty"`
+	Extra          map[string]any `json:"-"`
+}
+
+// PolicyTicketActionRule summarizes one resolved action decision inside a signed policy ticket.
+type PolicyTicketActionRule struct {
+	Action     string           `json:"action"`
+	Effect     string           `json:"effect"`
+	Reason     string           `json:"reason,omitempty"`
+	Conditions PolicyConditions `json:"conditions,omitempty"`
+}
+
+// PolicyTicketClaims is the Ed25519 JWT payload returned alongside a signed policy ticket.
+type PolicyTicketClaims struct {
+	Domain          string                   `json:"domain"`
+	NodeID          string                   `json:"node_id"`
+	OwnerID         string                   `json:"owner_id"`
+	IsOwner         bool                     `json:"is_owner"`
+	RevocationEpoch int64                    `json:"revocation_epoch"`
+	SessionID       string                   `json:"session_id,omitempty"`
+	Allow           []string                 `json:"allow,omitempty"`
+	Deny            []string                 `json:"deny,omitempty"`
+	Conditions      PolicyConditions         `json:"conditions,omitempty"`
+	Rules           []PolicyTicketActionRule `json:"rules,omitempty"`
+	DomainClaims    map[string]any           `json:"domain_claims,omitempty"`
+	Sub             string                   `json:"sub,omitempty"`
+	JTI             string                   `json:"jti,omitempty"`
+	IAT             int64                    `json:"iat,omitempty"`
+	EXP             int64                    `json:"exp,omitempty"`
+}
+
 // ConsoleModuleNav describes a console navigation entry registered by an embedded module.
 type ConsoleModuleNav struct {
 	ID        string `json:"id"`

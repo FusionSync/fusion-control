@@ -32,10 +32,14 @@ type DomainCapabilities struct {
 
 // PolicyConditions represents structured fine-grained constraints attached to a policy rule.
 type PolicyConditions struct {
-	Paths      []string `json:"paths,omitempty"`
-	ReadOnly   *bool    `json:"readonly,omitempty"`
-	SessionID  string   `json:"session_id,omitempty"`
-	SessionIDs []string `json:"session_ids,omitempty"`
+	Paths          []string       `json:"paths,omitempty"`
+	ReadOnly       *bool          `json:"readonly,omitempty"`
+	SessionID      string         `json:"session_id,omitempty"`
+	SessionIDs     []string       `json:"session_ids,omitempty"`
+	AllowedCIDRs   []string       `json:"allowed_cidrs,omitempty"`
+	AllowedPorts   []string       `json:"allowed_ports,omitempty"`
+	MaxConnections *int           `json:"max_connections,omitempty"`
+	Extra          map[string]any `json:"-"`
 }
 
 // PolicyRule is the public representation of a rule passed to DomainHandler.ValidateRule.
@@ -254,20 +258,42 @@ func toInternalEvalRequest(req EvalRequest) policy.EvalRequest {
 }
 
 func fromInternalConditions(c policy.Conditions) PolicyConditions {
+	var extra map[string]any
+	if len(c.Extra) > 0 {
+		extra = make(map[string]any, len(c.Extra))
+		for k, v := range c.Extra {
+			extra[k] = v
+		}
+	}
 	return PolicyConditions{
-		Paths:      append([]string(nil), c.Paths...),
-		ReadOnly:   c.ReadOnly,
-		SessionID:  c.SessionID,
-		SessionIDs: append([]string(nil), c.SessionIDs...),
+		Paths:          append([]string(nil), c.Paths...),
+		ReadOnly:       c.ReadOnly,
+		SessionID:      c.SessionID,
+		SessionIDs:     append([]string(nil), c.SessionIDs...),
+		AllowedCIDRs:   append([]string(nil), c.AllowedCIDRs...),
+		AllowedPorts:   append([]string(nil), c.AllowedPorts...),
+		MaxConnections: c.MaxConnections,
+		Extra:          extra,
 	}
 }
 
 func toInternalConditions(c PolicyConditions) policy.Conditions {
+	var extra map[string]any
+	if len(c.Extra) > 0 {
+		extra = make(map[string]any, len(c.Extra))
+		for k, v := range c.Extra {
+			extra[k] = v
+		}
+	}
 	return policy.Conditions{
-		Paths:      append([]string(nil), c.Paths...),
-		ReadOnly:   c.ReadOnly,
-		SessionID:  c.SessionID,
-		SessionIDs: append([]string(nil), c.SessionIDs...),
+		Paths:          append([]string(nil), c.Paths...),
+		ReadOnly:       c.ReadOnly,
+		SessionID:      c.SessionID,
+		SessionIDs:     append([]string(nil), c.SessionIDs...),
+		AllowedCIDRs:   append([]string(nil), c.AllowedCIDRs...),
+		AllowedPorts:   append([]string(nil), c.AllowedPorts...),
+		MaxConnections: c.MaxConnections,
+		Extra:          extra,
 	}
 }
 

@@ -362,8 +362,11 @@ class PolicyConditions(FusionModel):
     readonly: bool | None = None
     session_id: str | None = None
     session_ids: list[str] = Field(default_factory=list)
+    allowed_cidrs: list[str] = Field(default_factory=list)
+    allowed_ports: list[str] = Field(default_factory=list)
+    max_connections: int | None = None
 
-    @field_validator("paths", "session_ids", mode="before")
+    @field_validator("paths", "session_ids", "allowed_cidrs", "allowed_ports", mode="before")
     @classmethod
     def _coerce_list(cls, value: Any) -> list[str]:
         return [] if value is None else value

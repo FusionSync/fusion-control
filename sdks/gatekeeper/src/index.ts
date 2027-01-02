@@ -1,11 +1,48 @@
 export {
   parseEd25519PublicKey,
   verifyPolicyTicket,
+  type PolicyTicketActionRule,
   type PolicyTicketClaims,
   type PolicyTicketConditions,
   type VerifyPolicyTicketOptions,
   type VerifyPolicyTicketResult,
 } from './ticket.js';
+
+export {
+  ChannelTicketGuard,
+  createChannelTicketGuard,
+  resolveEffectiveTicketConditions,
+  type ActiveChannelHandle,
+  type ChannelAdmitInput,
+  type ChannelAdmitResult,
+  type ChannelRevokeCriteria,
+  type ChannelRevokeResult,
+  type ChannelTicketGuardOptions,
+  type PublicKeySource,
+  type RegisterChannelDenied,
+  type RegisterChannelResult,
+} from './channel-ticket-guard.js';
+
+export {
+  DEFAULT_BLOCKED_CIDRS,
+  DEFAULT_LOOPBACK_CIDRS,
+  TargetAddressJail,
+  createTargetAddressJail,
+  isIpInCidrs,
+  isIpInParsedCidrs,
+  isPortInRanges,
+  normalizeIpAddress,
+  parseCidr,
+  parsePortRanges,
+  parsePortSpec,
+  type DnsLookupAddress,
+  type DnsResolver,
+  type ParsedCidr,
+  type ParsedIpAddress,
+  type PortRange,
+  type TargetAddressJailOptions,
+  type TargetAddressVerdict,
+} from './target-address-jail.js';
 
 export {
   evaluateActionRules,

@@ -526,6 +526,10 @@ export interface PolicyConditions {
   readonly?: boolean;
   session_id?: string;
   session_ids?: string[];
+  allowed_cidrs?: string[];
+  allowed_ports?: string[];
+  max_connections?: number;
+  [key: string]: unknown;
 }
 
 export interface PolicyTicketActionRule {

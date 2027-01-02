@@ -64,5 +64,13 @@
   "cap.mesh.signal.label": "信令交互",
   "cap.mesh.signal.description": "与对端节点交换信令信封",
   "cap.mesh.relay.label": "中继转发",
-  "cap.mesh.relay.description": "通过 DERP 或 TURN 中继连接对端节点"
+  "cap.mesh.relay.description": "通过 DERP 或 TURN 中继连接对端节点",
+
+  "cap.domain.tunnel.description": "点对点 TCP 端口转发与 SOCKS5 代理隧道能力",
+  "cap.tunnel.*.label": "全部隧道操作",
+  "cap.tunnel.*.description": "允许或拒绝所有 TCP 端口转发与 SOCKS5 隧道操作",
+  "cap.tunnel.tunnel:tcp.label": "TCP 端口转发",
+  "cap.tunnel.tunnel:tcp.description": "建立点对点 TCP 端口转发隧道",
+  "cap.tunnel.tunnel:socks5.label": "SOCKS5 代理",
+  "cap.tunnel.tunnel:socks5.description": "建立符合 RFC 1928 的 SOCKS5 CONNECT 代理隧道"
 }

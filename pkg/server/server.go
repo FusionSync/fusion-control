@@ -217,11 +217,15 @@ func New(ctx context.Context, cfg Config, opts ...Option) (*Server, error) {
 		}
 	}
 
-	// 7. Core L1 Mesh module registers its own "mesh" capability catalog & DomainHandler.
+	// 7. Core L1 Mesh & Tunnel modules register their own capability catalogs & DomainHandlers.
 	meshSvc := mesh.NewService(db.GORM, presenceStore, policyEngine, sigHub, clk)
 	if err := meshSvc.RegisterPolicy(policyEngine); err != nil {
 		cleanupStores(db, redisMgr)
 		return nil, fmt.Errorf("server: register mesh policy module: %w", err)
+	}
+	if err := policy.RegisterTunnelDomain(policyEngine); err != nil {
+		cleanupStores(db, redisMgr)
+		return nil, fmt.Errorf("server: register tunnel policy module: %w", err)
 	}
 
 	// 8. Signed Async Webhook Dispatcher + optional static env bootstrap + lifecycle hooks.

@@ -17,8 +17,19 @@ const ED25519_SPKI_PREFIX = Buffer.from('302a300506032b6570032100', 'hex');
 export interface PolicyTicketConditions {
   readonly paths?: readonly string[];
   readonly readonly?: boolean;
+  readonly session_id?: string;
   readonly session_ids?: readonly string[];
+  readonly allowed_cidrs?: readonly string[];
+  readonly allowed_ports?: readonly string[];
+  readonly max_connections?: number;
   readonly [key: string]: unknown;
+}
+
+export interface PolicyTicketActionRule {
+  readonly action: string;
+  readonly effect: 'allow' | 'deny' | string;
+  readonly reason?: string;
+  readonly conditions?: PolicyTicketConditions;
 }
 
 export interface PolicyTicketClaims {
@@ -33,6 +44,8 @@ export interface PolicyTicketClaims {
   readonly allow?: readonly string[];
   readonly deny?: readonly string[];
   readonly conditions?: PolicyTicketConditions;
+  readonly rules?: readonly PolicyTicketActionRule[];
+  readonly domain_claims?: Readonly<Record<string, unknown>>;
   readonly revocation_epoch?: number;
   readonly iat?: number;
   readonly nbf?: number;

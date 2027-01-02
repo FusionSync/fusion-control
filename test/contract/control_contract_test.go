@@ -183,6 +183,9 @@ func TestOpenAPIControlV1LiveGinRouteAlignment(t *testing.T) {
 		"DERPVerifyResponse":       reflect.TypeOf(controlv1.DERPVerifyResponse{}),
 		"ConnectionRecordView":     reflect.TypeOf(controlv1.ConnectionRecordView{}),
 		"PolicyRuleView":           reflect.TypeOf(controlv1.PolicyRuleView{}),
+		"PolicyConditions":         reflect.TypeOf(controlv1.PolicyConditions{}),
+		"PolicyTicketActionRule":   reflect.TypeOf(controlv1.PolicyTicketActionRule{}),
+		"PolicyTicketClaims":       reflect.TypeOf(controlv1.PolicyTicketClaims{}),
 		"ConsoleModuleNav":         reflect.TypeOf(controlv1.ConsoleModuleNav{}),
 		"WebhookEvent":             reflect.TypeOf(controlv1.WebhookEvent{}),
 		"WebhookSubscriptionView":  reflect.TypeOf(controlv1.WebhookSubscriptionView{}),
@@ -468,7 +471,8 @@ func TestRepositorySanitizationClean(t *testing.T) {
 			rel == "go.sum" ||
 			strings.HasSuffix(rel, "package-lock.json") ||
 			strings.HasPrefix(rel, filepath.Join("sdks", "node", "dist")+string(os.PathSeparator)) ||
-			strings.HasPrefix(rel, filepath.Join("sdks", "gatekeeper", "dist")+string(os.PathSeparator)) {
+			strings.HasPrefix(rel, filepath.Join("sdks", "gatekeeper", "dist")+string(os.PathSeparator)) ||
+			strings.HasPrefix(rel, filepath.Join("sdks", "tunnel", "dist")+string(os.PathSeparator)) {
 			return nil
 		}
 		raw, err := os.ReadFile(path)

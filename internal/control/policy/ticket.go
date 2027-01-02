@@ -216,7 +216,7 @@ func (e *Engine) IssueTicketWithEpoch(
 
 	var topCond Conditions
 	if !isOwner && len(allAllowRules) > 0 {
-		topCond, _ = intersectConditions(allAllowRules)
+		topCond, _ = e.intersectConditionsForDomain(ctx, domain, allAllowRules)
 	}
 
 	summaryDecision := EvalDecision{

@@ -5,8 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/netip"
 	"path"
+	"reflect"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -30,11 +33,135 @@ var (
 )
 
 // Conditions represents structured fine-grained policy constraints stored in policy_rules.conditions.
+// Standard fields cover paths, readonly, session scoping, and network tunnel bounds; any additional
+// domain-specific keys are preserved in Extra and flattened during JSON serialization.
 type Conditions struct {
-	Paths      []string `json:"paths,omitempty"`
-	ReadOnly   *bool    `json:"readonly,omitempty"`
-	SessionID  string   `json:"session_id,omitempty"`
-	SessionIDs []string `json:"session_ids,omitempty"`
+	Paths          []string       `json:"paths,omitempty"`
+	ReadOnly       *bool          `json:"readonly,omitempty"`
+	SessionID      string         `json:"session_id,omitempty"`
+	SessionIDs     []string       `json:"session_ids,omitempty"`
+	AllowedCIDRs   []string       `json:"allowed_cidrs,omitempty"`
+	AllowedPorts   []string       `json:"allowed_ports,omitempty"`
+	MaxConnections *int           `json:"max_connections,omitempty"`
+	Extra          map[string]any `json:"-"`
+}
+
+var knownConditionKeys = map[string]bool{
+	"paths":           true,
+	"readonly":        true,
+	"session_id":      true,
+	"session_ids":     true,
+	"allowed_cidrs":   true,
+	"allowed_ports":   true,
+	"max_connections": true,
+}
+
+// MarshalJSON serializes known condition fields alongside any flattened Extra keys.
+func (c Conditions) MarshalJSON() ([]byte, error) {
+	out := make(map[string]any)
+	for k, v := range c.Extra {
+		if !knownConditionKeys[k] && v != nil {
+			out[k] = v
+		}
+	}
+	if len(c.Paths) > 0 {
+		out["paths"] = c.Paths
+	}
+	if c.ReadOnly != nil {
+		out["readonly"] = *c.ReadOnly
+	}
+	if c.SessionID != "" {
+		out["session_id"] = c.SessionID
+	}
+	if len(c.SessionIDs) > 0 {
+		out["session_ids"] = c.SessionIDs
+	}
+	if len(c.AllowedCIDRs) > 0 {
+		out["allowed_cidrs"] = c.AllowedCIDRs
+	}
+	if len(c.AllowedPorts) > 0 {
+		out["allowed_ports"] = c.AllowedPorts
+	}
+	if c.MaxConnections != nil {
+		out["max_connections"] = *c.MaxConnections
+	}
+	return json.Marshal(out)
+}
+
+// UnmarshalJSON decodes known condition fields and preserves any unrecognized domain keys in Extra.
+func (c *Conditions) UnmarshalJSON(data []byte) error {
+	trimmed := strings.TrimSpace(string(data))
+	if trimmed == "" || trimmed == "null" {
+		*c = Conditions{}
+		return nil
+	}
+	var rawMap map[string]json.RawMessage
+	if err := json.Unmarshal(data, &rawMap); err != nil {
+		return err
+	}
+	var decoded Conditions
+	for k, rawVal := range rawMap {
+		switch k {
+		case "paths":
+			if err := json.Unmarshal(rawVal, &decoded.Paths); err != nil {
+				return err
+			}
+		case "readonly":
+			if err := json.Unmarshal(rawVal, &decoded.ReadOnly); err != nil {
+				return err
+			}
+		case "session_id":
+			if err := json.Unmarshal(rawVal, &decoded.SessionID); err != nil {
+				return err
+			}
+		case "session_ids":
+			if err := json.Unmarshal(rawVal, &decoded.SessionIDs); err != nil {
+				return err
+			}
+		case "allowed_cidrs":
+			if err := json.Unmarshal(rawVal, &decoded.AllowedCIDRs); err != nil {
+				return err
+			}
+		case "allowed_ports":
+			var items []any
+			if err := json.Unmarshal(rawVal, &items); err != nil {
+				return err
+			}
+			ports := make([]string, 0, len(items))
+			for _, item := range items {
+				switch v := item.(type) {
+				case string:
+					ports = append(ports, v)
+				case float64:
+					if v == float64(int(v)) {
+						ports = append(ports, strconv.Itoa(int(v)))
+					} else {
+						ports = append(ports, fmt.Sprintf("%v", v))
+					}
+				default:
+					return fmt.Errorf("allowed_ports entry must be string or integer")
+				}
+			}
+			decoded.AllowedPorts = ports
+		case "max_connections":
+			if err := json.Unmarshal(rawVal, &decoded.MaxConnections); err != nil {
+				return err
+			}
+		default:
+			var val any
+			if err := json.Unmarshal(rawVal, &val); err != nil {
+				return err
+			}
+			if val != nil {
+				if decoded.Extra == nil {
+					decoded.Extra = make(map[string]any)
+				}
+				decoded.Extra[k] = val
+			}
+		}
+	}
+	*c = decoded
+	return nil
 }
 
 // EvalRequest describes an authorization check against the policy engine and domain handlers.
@@ -597,7 +724,7 @@ func (e *Engine) evaluateACL(ctx context.Context, req EvalRequest) (EvalDecision
 		}, nil
 	}
 
-	merged, ok := intersectConditions(allows)
+	merged, ok := e.intersectConditionsForDomain(ctx, req.Domain, allows)
 	if !ok {
 		return EvalDecision{
 			Allowed: false,
@@ -677,16 +804,193 @@ func parseConditions(raw datatypes.JSON) Conditions {
 	return c
 }
 
-// intersectConditions computes the strictest intersection across all matched Allow rules:
-//   - readonly: OR (if any rule enforces readonly=true, result is readonly=true)
-//   - paths: path-prefix intersection across rules specifying paths (empty -> fail closed)
-//   - session_id / session_ids: set intersection across rules specifying sessions (empty -> fail closed)
+func (e *Engine) intersectConditionsForDomain(ctx context.Context, domain string, rules []store.PolicyRule) (Conditions, bool) {
+	if len(rules) == 0 {
+		return Conditions{}, true
+	}
+	if handler := e.registry.Handler(domain); handler != nil {
+		if ci, ok := handler.(ConditionIntersector); ok {
+			acc := parseConditions(rules[0].Conditions)
+			// Canonicalize single rule through standard intersection so single-rule CIDRs/ports/paths are normalized.
+			var okFirst bool
+			acc, okFirst = IntersectConditions(acc, acc)
+			if !okFirst {
+				return Conditions{}, false
+			}
+			for _, r := range rules[1:] {
+				next := parseConditions(r.Conditions)
+				var okStep bool
+				acc, okStep = ci.IntersectConditions(ctx, acc, next)
+				if !okStep {
+					return Conditions{}, false
+				}
+			}
+			return acc, true
+		}
+	}
+	return intersectConditions(rules)
+}
+
+// IntersectConditions computes the strictest intersection of two Conditions structs:
+//   - readonly: OR (if either enforces readonly=true, result is readonly=true)
+//   - paths: path-prefix intersection (empty -> fail closed)
+//   - session_id / session_ids: set intersection (empty -> fail closed)
+//   - allowed_cidrs: IPv4/IPv6 CIDR overlap intersection (empty or invalid -> fail closed)
+//   - allowed_ports: port/range interval intersection (empty or invalid -> fail closed)
+//   - max_connections: minimum positive limit (non-positive -> fail closed)
+//   - Extra: preserves non-legacy domain keys; disjoint keys are unioned (both constraints apply),
+//     overlapping slice keys are set-intersected (empty -> fail closed), and overlapping scalar keys
+//     must match (mismatch -> fail closed).
+func IntersectConditions(a, b Conditions) (Conditions, bool) {
+	var out Conditions
+
+	if (a.ReadOnly != nil && *a.ReadOnly) || (b.ReadOnly != nil && *b.ReadOnly) {
+		t := true
+		out.ReadOnly = &t
+	}
+
+	if len(a.Paths) > 0 && len(b.Paths) > 0 {
+		inter := intersectPathPrefixes(normalizePaths(a.Paths), normalizePaths(b.Paths))
+		if len(inter) == 0 {
+			return Conditions{}, false
+		}
+		out.Paths = inter
+	} else if len(a.Paths) > 0 {
+		out.Paths = normalizePaths(a.Paths)
+	} else if len(b.Paths) > 0 {
+		out.Paths = normalizePaths(b.Paths)
+	}
+
+	sessA := collectSessions(a)
+	sessB := collectSessions(b)
+	if len(sessA) > 0 && len(sessB) > 0 {
+		var sids []string
+		for sid := range sessA {
+			if _, ok := sessB[sid]; ok {
+				sids = append(sids, sid)
+			}
+		}
+		if len(sids) == 0 {
+			return Conditions{}, false
+		}
+		sort.Strings(sids)
+		out.SessionIDs = sids
+		if len(sids) == 1 {
+			out.SessionID = sids[0]
+		}
+	} else if len(sessA) > 0 || len(sessB) > 0 {
+		src := sessA
+		if len(src) == 0 {
+			src = sessB
+		}
+		sids := make([]string, 0, len(src))
+		for sid := range src {
+			sids = append(sids, sid)
+		}
+		sort.Strings(sids)
+		out.SessionIDs = sids
+		if len(sids) == 1 {
+			out.SessionID = sids[0]
+		}
+	}
+
+	if len(a.AllowedCIDRs) > 0 && len(b.AllowedCIDRs) > 0 {
+		pa, okA := normalizeCIDRs(a.AllowedCIDRs)
+		pb, okB := normalizeCIDRs(b.AllowedCIDRs)
+		if !okA || !okB {
+			return Conditions{}, false
+		}
+		inter := intersectCIDRPrefixes(pa, pb)
+		if len(inter) == 0 {
+			return Conditions{}, false
+		}
+		out.AllowedCIDRs = formatPrefixes(inter)
+	} else if len(a.AllowedCIDRs) > 0 {
+		pa, okA := normalizeCIDRs(a.AllowedCIDRs)
+		if !okA {
+			return Conditions{}, false
+		}
+		out.AllowedCIDRs = formatPrefixes(pa)
+	} else if len(b.AllowedCIDRs) > 0 {
+		pb, okB := normalizeCIDRs(b.AllowedCIDRs)
+		if !okB {
+			return Conditions{}, false
+		}
+		out.AllowedCIDRs = formatPrefixes(pb)
+	}
+
+	if len(a.AllowedPorts) > 0 && len(b.AllowedPorts) > 0 {
+		ra, okA := normalizePortRanges(a.AllowedPorts)
+		rb, okB := normalizePortRanges(b.AllowedPorts)
+		if !okA || !okB {
+			return Conditions{}, false
+		}
+		inter := intersectPortRanges(ra, rb)
+		if len(inter) == 0 {
+			return Conditions{}, false
+		}
+		out.AllowedPorts = formatPortRanges(inter)
+	} else if len(a.AllowedPorts) > 0 {
+		ra, okA := normalizePortRanges(a.AllowedPorts)
+		if !okA {
+			return Conditions{}, false
+		}
+		out.AllowedPorts = formatPortRanges(ra)
+	} else if len(b.AllowedPorts) > 0 {
+		rb, okB := normalizePortRanges(b.AllowedPorts)
+		if !okB {
+			return Conditions{}, false
+		}
+		out.AllowedPorts = formatPortRanges(rb)
+	}
+
+	if a.MaxConnections != nil || b.MaxConnections != nil {
+		var minConn int
+		if a.MaxConnections != nil {
+			if *a.MaxConnections <= 0 {
+				return Conditions{}, false
+			}
+			minConn = *a.MaxConnections
+		}
+		if b.MaxConnections != nil {
+			if *b.MaxConnections <= 0 {
+				return Conditions{}, false
+			}
+			if minConn == 0 || *b.MaxConnections < minConn {
+				minConn = *b.MaxConnections
+			}
+		}
+		out.MaxConnections = &minConn
+	}
+
+	extra, okExtra := intersectExtraMaps(a.Extra, b.Extra)
+	if !okExtra {
+		return Conditions{}, false
+	}
+	if len(extra) > 0 {
+		out.Extra = extra
+	}
+
+	return out, true
+}
+
+// intersectConditions computes the strictest intersection across all matched Allow rules.
 func intersectConditions(rules []store.PolicyRule) (Conditions, bool) {
+	if len(rules) == 0 {
+		return Conditions{}, true
+	}
 	var out Conditions
 	var hasPaths bool
 	var pathSet []string
 	var hasSessions bool
 	var sessionSet map[string]struct{}
+	var hasCIDRs bool
+	var cidrSet []netip.Prefix
+	var hasPorts bool
+	var portSet []portRange
+	var hasMaxConn bool
+	var maxConn int
+	var extraAcc map[string]any
 
 	for _, r := range rules {
 		c := parseConditions(r.Conditions)
@@ -725,6 +1029,56 @@ func intersectConditions(rules []store.PolicyRule) (Conditions, bool) {
 				}
 			}
 		}
+
+		if len(c.AllowedCIDRs) > 0 {
+			parsed, ok := normalizeCIDRs(c.AllowedCIDRs)
+			if !ok {
+				return Conditions{}, false
+			}
+			if !hasCIDRs {
+				hasCIDRs = true
+				cidrSet = parsed
+			} else {
+				cidrSet = intersectCIDRPrefixes(cidrSet, parsed)
+				if len(cidrSet) == 0 {
+					return Conditions{}, false
+				}
+			}
+		}
+
+		if len(c.AllowedPorts) > 0 {
+			parsed, ok := normalizePortRanges(c.AllowedPorts)
+			if !ok {
+				return Conditions{}, false
+			}
+			if !hasPorts {
+				hasPorts = true
+				portSet = parsed
+			} else {
+				portSet = intersectPortRanges(portSet, parsed)
+				if len(portSet) == 0 {
+					return Conditions{}, false
+				}
+			}
+		}
+
+		if c.MaxConnections != nil {
+			if *c.MaxConnections <= 0 {
+				return Conditions{}, false
+			}
+			if !hasMaxConn || *c.MaxConnections < maxConn {
+				hasMaxConn = true
+				maxConn = *c.MaxConnections
+			}
+		}
+
+		if len(c.Extra) > 0 {
+			var okExtra bool
+			extraAcc, okExtra = intersectExtraMaps(extraAcc, c.Extra)
+			if !okExtra {
+				return Conditions{}, false
+			}
+		}
 	}
 
 	if hasPaths {
@@ -741,7 +1095,123 @@ func intersectConditions(rules []store.PolicyRule) (Conditions, bool) {
 			out.SessionID = sids[0]
 		}
 	}
+	if hasCIDRs {
+		out.AllowedCIDRs = formatPrefixes(cidrSet)
+	}
+	if hasPorts {
+		out.AllowedPorts = formatPortRanges(portSet)
+	}
+	if hasMaxConn {
+		mc := maxConn
+		out.MaxConnections = &mc
+	}
+	if len(extraAcc) > 0 {
+		out.Extra = extraAcc
+	}
 	return out, true
+}
+
+func intersectExtraMaps(a, b map[string]any) (map[string]any, bool) {
+	if len(a) == 0 && len(b) == 0 {
+		return nil, true
+	}
+	out := make(map[string]any)
+	for k, va := range a {
+		if knownConditionKeys[k] || va == nil {
+			continue
+		}
+		out[k] = cloneExtraValue(va)
+	}
+	for k, vb := range b {
+		if knownConditionKeys[k] || vb == nil {
+			continue
+		}
+		va, exists := out[k]
+		if !exists {
+			out[k] = cloneExtraValue(vb)
+			continue
+		}
+		merged, ok := intersectExtraValues(va, vb)
+		if !ok {
+			return nil, false
+		}
+		out[k] = merged
+	}
+	return out, true
+}
+
+func intersectExtraValues(a, b any) (any, bool) {
+	sa, okA := toAnySlice(a)
+	sb, okB := toAnySlice(b)
+	if okA && okB {
+		var inter []any
+		for _, ea := range sa {
+			for _, eb := range sb {
+				if reflect.DeepEqual(ea, eb) {
+					dup := false
+					for _, prev := range inter {
+						if reflect.DeepEqual(prev, ea) {
+							dup = true
+							break
+						}
+					}
+					if !dup {
+						inter = append(inter, cloneExtraValue(ea))
+					}
+					break
+				}
+			}
+		}
+		if len(inter) == 0 {
+			return nil, false
+		}
+		return inter, true
+	}
+	ma, isMapA := a.(map[string]any)
+	mb, isMapB := b.(map[string]any)
+	if isMapA && isMapB {
+		return intersectExtraMaps(ma, mb)
+	}
+	if reflect.DeepEqual(a, b) {
+		return cloneExtraValue(a), true
+	}
+	return nil, false
+}
+
+func toAnySlice(v any) ([]any, bool) {
+	switch s := v.(type) {
+	case []any:
+		return s, true
+	case []string:
+		out := make([]any, len(s))
+		for i, item := range s {
+			out[i] = item
+		}
+		return out, true
+	default:
+		return nil, false
+	}
+}
+
+func cloneExtraValue(v any) any {
+	switch tv := v.(type) {
+	case map[string]any:
+		cp := make(map[string]any, len(tv))
+		for k, val := range tv {
+			cp[k] = cloneExtraValue(val)
+		}
+		return cp
+	case []any:
+		cp := make([]any, len(tv))
+		for i, val := range tv {
+			cp[i] = cloneExtraValue(val)
+		}
+		return cp
+	case []string:
+		return append([]string(nil), tv...)
+	default:
+		return tv
+	}
 }
 
 func normalizePaths(in []string) []string {
