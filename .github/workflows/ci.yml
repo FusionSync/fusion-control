@@ -162,4 +162,4 @@ jobs:
       - name: Validate Docker Compose schemas
         run: |
           docker compose -f deploy/docker/docker-compose.yml config >/dev/null
-          docker compose -f deploy/compose-connectivity/docker-compose.yml config >/dev/null
+          POSTGRES_PASSWORD=ci-schema-check-placeholder docker compose --env-file deploy/compose-connectivity/.env.example -f deploy/compose-connectivity/docker-compose.yml config >/dev/null
