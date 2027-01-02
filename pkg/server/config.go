@@ -55,14 +55,36 @@ type RedisConfig struct {
 	KeyPrefix string
 }
 
-// AuthConfig configures standalone JWT signing, optional API keys, and relay encryption.
+// ExternalAuthConfig configures third-party token exchange (POST /v1/auth/exchange).
+type ExternalAuthConfig struct {
+	Mode               string
+	Provider           string
+	JWKSURL            string
+	JWKSCacheTTL       time.Duration
+	Issuer             string
+	Audience           string
+	ClaimSub           string
+	ClaimUsername      string
+	ClaimName          string
+	ClaimEmail         string
+	ClaimRole          string
+	IntrospectURL      string
+	IntrospectAuth     string
+	IntrospectAuthFile string
+	HTTPTimeout        time.Duration
+}
+
+// AuthConfig configures standalone JWT signing, refresh tokens, external auth exchange,
+// optional API keys, and relay encryption.
 type AuthConfig struct {
 	JWTSecretFile      string
 	JWTSecret          string
 	TokenTTL           time.Duration
+	RefreshTokenTTL    time.Duration
 	RelayCipherKeyFile string
 	RelayCipherKey     string
 	APIKeysFile        string
+	External           ExternalAuthConfig
 }
 
 // RelaySeedConfig optionally seeds relay_endpoints on startup.
@@ -124,9 +146,27 @@ func fromInternalConfig(c config.Config) Config {
 			JWTSecretFile:      c.Auth.JWTSecretFile,
 			JWTSecret:          c.Auth.JWTSecret,
 			TokenTTL:           c.Auth.TokenTTL,
+			RefreshTokenTTL:    c.Auth.RefreshTokenTTL,
 			RelayCipherKeyFile: c.Auth.RelayCipherKeyFile,
 			RelayCipherKey:     c.Auth.RelayCipherKey,
 			APIKeysFile:        c.Auth.APIKeysFile,
+			External: ExternalAuthConfig{
+				Mode:               c.Auth.External.Mode,
+				Provider:           c.Auth.External.Provider,
+				JWKSURL:            c.Auth.External.JWKSURL,
+				JWKSCacheTTL:       c.Auth.External.JWKSCacheTTL,
+				Issuer:             c.Auth.External.Issuer,
+				Audience:           c.Auth.External.Audience,
+				ClaimSub:           c.Auth.External.ClaimSub,
+				ClaimUsername:      c.Auth.External.ClaimUsername,
+				ClaimName:          c.Auth.External.ClaimName,
+				ClaimEmail:         c.Auth.External.ClaimEmail,
+				ClaimRole:          c.Auth.External.ClaimRole,
+				IntrospectURL:      c.Auth.External.IntrospectURL,
+				IntrospectAuth:     c.Auth.External.IntrospectAuth,
+				IntrospectAuthFile: c.Auth.External.IntrospectAuthFile,
+				HTTPTimeout:        c.Auth.External.HTTPTimeout,
+			},
 		},
 		Relays: RelaySeedConfig{
 			DERPURLs:       append([]string(nil), c.Relays.DERPURLs...),
@@ -170,6 +210,36 @@ func toInternalConfig(c Config) config.Config {
 	if c.Auth.TokenTTL <= 0 {
 		c.Auth.TokenTTL = def.Auth.TokenTTL
 	}
+	if c.Auth.RefreshTokenTTL <= 0 {
+		c.Auth.RefreshTokenTTL = def.Auth.RefreshTokenTTL
+	}
+	if c.Auth.External.Mode == "" {
+		c.Auth.External.Mode = def.Auth.External.Mode
+	}
+	if c.Auth.External.Provider == "" {
+		c.Auth.External.Provider = def.Auth.External.Provider
+	}
+	if c.Auth.External.JWKSCacheTTL <= 0 {
+		c.Auth.External.JWKSCacheTTL = def.Auth.External.JWKSCacheTTL
+	}
+	if c.Auth.External.ClaimSub == "" {
+		c.Auth.External.ClaimSub = def.Auth.External.ClaimSub
+	}
+	if c.Auth.External.ClaimUsername == "" {
+		c.Auth.External.ClaimUsername = def.Auth.External.ClaimUsername
+	}
+	if c.Auth.External.ClaimName == "" {
+		c.Auth.External.ClaimName = def.Auth.External.ClaimName
+	}
+	if c.Auth.External.ClaimEmail == "" {
+		c.Auth.External.ClaimEmail = def.Auth.External.ClaimEmail
+	}
+	if c.Auth.External.ClaimRole == "" {
+		c.Auth.External.ClaimRole = def.Auth.External.ClaimRole
+	}
+	if c.Auth.External.HTTPTimeout <= 0 {
+		c.Auth.External.HTTPTimeout = def.Auth.External.HTTPTimeout
+	}
 	if c.Relays.CredentialTTL <= 0 {
 		c.Relays.CredentialTTL = def.Relays.CredentialTTL
 	}
@@ -202,9 +272,27 @@ func toInternalConfig(c Config) config.Config {
 			JWTSecretFile:      c.Auth.JWTSecretFile,
 			JWTSecret:          c.Auth.JWTSecret,
 			TokenTTL:           c.Auth.TokenTTL,
+			RefreshTokenTTL:    c.Auth.RefreshTokenTTL,
 			RelayCipherKeyFile: c.Auth.RelayCipherKeyFile,
 			RelayCipherKey:     c.Auth.RelayCipherKey,
 			APIKeysFile:        c.Auth.APIKeysFile,
+			External: config.ExternalAuthConfig{
+				Mode:               c.Auth.External.Mode,
+				Provider:           c.Auth.External.Provider,
+				JWKSURL:            c.Auth.External.JWKSURL,
+				JWKSCacheTTL:       c.Auth.External.JWKSCacheTTL,
+				Issuer:             c.Auth.External.Issuer,
+				Audience:           c.Auth.External.Audience,
+				ClaimSub:           c.Auth.External.ClaimSub,
+				ClaimUsername:      c.Auth.External.ClaimUsername,
+				ClaimName:          c.Auth.External.ClaimName,
+				ClaimEmail:         c.Auth.External.ClaimEmail,
+				ClaimRole:          c.Auth.External.ClaimRole,
+				IntrospectURL:      c.Auth.External.IntrospectURL,
+				IntrospectAuth:     c.Auth.External.IntrospectAuth,
+				IntrospectAuthFile: c.Auth.External.IntrospectAuthFile,
+				HTTPTimeout:        c.Auth.External.HTTPTimeout,
+			},
 		},
 		Relays: config.RelaySeedConfig{
 			DERPURLs:       append([]string(nil), c.Relays.DERPURLs...),

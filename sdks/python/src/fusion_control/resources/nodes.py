@@ -1,11 +1,18 @@
-"""Nodes & pairing resource sub-client (/v1/nodes/*, /v1/pair/*)."""
+"""Nodes, pairing & mesh wire resource sub-client (/v1/nodes/*, /v1/pair/*, /v1/mesh/*)."""
 
 from __future__ import annotations
 
 from collections.abc import Iterable
 from typing import Any
 
-from fusion_control.models import Node, NodeStatus, PairExchangeResponse, PairingCode
+from fusion_control.models import (
+    MeshDevice,
+    Node,
+    NodeStatus,
+    OkResponse,
+    PairExchangeResponse,
+    PairingCode,
+)
 from fusion_control.resources._base import (
     AsyncResource,
     SyncResource,
@@ -32,6 +39,8 @@ def _list_nodes_params(
 def _update_node_payload(
     display_name: str | None,
     capabilities: list[str] | None,
+    allow_remote_access: bool | None,
+    derp_public_key: str | None,
     extra: dict[str, Any] | None,
 ) -> dict[str, Any]:
     payload: dict[str, Any] = {}
@@ -39,8 +48,30 @@ def _update_node_payload(
         payload["displayName"] = display_name
     if capabilities is not None:
         payload["capabilities"] = capabilities
+    if allow_remote_access is not None:
+        payload["allowRemoteAccess"] = allow_remote_access
+    if derp_public_key is not None:
+        payload["derpPublicKey"] = derp_public_key
     if extra is not None:
         payload["extra"] = extra
+    return payload
+
+
+def _start_pairing_payload(
+    ttl_seconds: int | None,
+    user_id: str | None,
+    external_id: str | None,
+    auth_provider: str | None,
+) -> dict[str, Any]:
+    payload: dict[str, Any] = {}
+    if ttl_seconds is not None:
+        payload["ttlSeconds"] = ttl_seconds
+    if user_id is not None:
+        payload["user_id"] = user_id
+    if external_id is not None:
+        payload["external_id"] = external_id
+    if auth_provider is not None:
+        payload["auth_provider"] = auth_provider
     return payload
 
 
@@ -58,7 +89,7 @@ def _exchange_pairing_payload(
 
 
 class NodesResource(SyncResource):
-    """Synchronous client for DeviceNet nodes and one-time pairing endpoints."""
+    """Synchronous client for DeviceNet nodes, one-time pairing, and mesh wire endpoints."""
 
     def list(
         self,
@@ -92,14 +123,34 @@ class NodesResource(SyncResource):
         *,
         display_name: str | None = None,
         capabilities: list[str] | None = None,
+        allow_remote_access: bool | None = None,
+        derp_public_key: str | None = None,
         extra: dict[str, Any] | None = None,
         accept_language: str | None = None,
     ) -> Node:
-        """PATCH /v1/nodes/{id} — update node display name, capabilities, or metadata."""
+        """PATCH /v1/nodes/{id} — update node display name, capabilities, access, DERP key, or metadata."""
         data = self._client._request(
             "PATCH",
             f"/v1/nodes/{quote_segment(node_id)}",
-            json=_update_node_payload(display_name, capabilities, extra),
+            json=_update_node_payload(
+                display_name, capabilities, allow_remote_access, derp_public_key, extra
+            ),
+            accept_language=accept_language,
+        )
+        return Node.model_validate(data)
+
+    def set_remote_access(
+        self,
+        node_id: str,
+        allow_remote_access: bool,
+        *,
+        accept_language: str | None = None,
+    ) -> Node:
+        """PUT /v1/nodes/{id}/access — toggle persisted allow_remote_access flag."""
+        data = self._client._request(
+            "PUT",
+            f"/v1/nodes/{quote_segment(node_id)}/access",
+            json={"allow_remote_access": allow_remote_access},
             accept_language=accept_language,
         )
         return Node.model_validate(data)
@@ -117,16 +168,16 @@ class NodesResource(SyncResource):
         self,
         *,
         ttl_seconds: int | None = None,
+        user_id: str | None = None,
+        external_id: str | None = None,
+        auth_provider: str | None = None,
         accept_language: str | None = None,
     ) -> PairingCode:
-        """POST /v1/pair/start — generate a short-lived one-time pairing code."""
-        payload: dict[str, Any] = {}
-        if ttl_seconds is not None:
-            payload["ttlSeconds"] = ttl_seconds
+        """POST /v1/pair/start — generate a short-lived one-time pairing code (supports admin delegation)."""
         data = self._client._request(
             "POST",
             "/v1/pair/start",
-            json=payload,
+            json=_start_pairing_payload(ttl_seconds, user_id, external_id, auth_provider),
             accept_language=accept_language,
         )
         return PairingCode.model_validate(data)
@@ -149,9 +200,104 @@ class NodesResource(SyncResource):
         )
         return PairExchangeResponse.model_validate(data)
 
+    def complete_pairing(
+        self,
+        code: str,
+        *,
+        node_id: str | None = None,
+        ttl_seconds: int | None = None,
+        accept_language: str | None = None,
+    ) -> PairExchangeResponse:
+        """POST /v1/pair/complete — redeem a one-time pairing code for a signed node JWT."""
+        data = self._client._request(
+            "POST",
+            "/v1/pair/complete",
+            json=_exchange_pairing_payload(code, node_id, ttl_seconds),
+            auth=False,
+            accept_language=accept_language,
+        )
+        return PairExchangeResponse.model_validate(data)
+
+    def mesh_challenge(self, *, accept_language: str | None = None) -> dict[str, Any]:
+        """POST /v1/mesh/devicenet/challenge — request a single-use Ed25519 challenge nonce."""
+        return self._client._request(
+            "POST",
+            "/v1/mesh/devicenet/challenge",
+            json={},
+            accept_language=accept_language,
+        )
+
+    def mesh_register(
+        self,
+        payload: dict[str, Any],
+        *,
+        accept_language: str | None = None,
+    ) -> dict[str, Any]:
+        """POST /v1/mesh/devicenet/register — register a node (supports derp_public_key and allow_remote_access)."""
+        return self._client._request(
+            "POST",
+            "/v1/mesh/devicenet/register",
+            json=payload,
+            accept_language=accept_language,
+        )
+
+    def mesh_ready(
+        self,
+        terminal_id: str,
+        boot_id: str,
+        *,
+        derp_public_key: str | None = None,
+        accept_language: str | None = None,
+    ) -> OkResponse:
+        """POST /v1/mesh/devicenet/ready — heartbeat ready and optionally update derp_public_key."""
+        payload: dict[str, Any] = {"terminal_id": terminal_id, "boot_id": boot_id}
+        if derp_public_key is not None:
+            payload["derp_public_key"] = derp_public_key
+        data = self._client._request(
+            "POST",
+            "/v1/mesh/devicenet/ready",
+            json=payload,
+            accept_language=accept_language,
+        )
+        return OkResponse.model_validate(data)
+
+    def mesh_update_endpoints(
+        self,
+        terminal_id: str,
+        boot_id: str,
+        endpoints: list[str],
+        *,
+        derp_public_key: str | None = None,
+        accept_language: str | None = None,
+    ) -> OkResponse:
+        """POST /v1/mesh/devicenet/endpoints — update endpoints and optionally update derp_public_key."""
+        payload: dict[str, Any] = {
+            "terminal_id": terminal_id,
+            "boot_id": boot_id,
+            "endpoints": endpoints,
+        }
+        if derp_public_key is not None:
+            payload["derp_public_key"] = derp_public_key
+        data = self._client._request(
+            "POST",
+            "/v1/mesh/devicenet/endpoints",
+            json=payload,
+            accept_language=accept_language,
+        )
+        return OkResponse.model_validate(data)
+
+    def list_mesh_devices(self, *, accept_language: str | None = None) -> list[MeshDevice]:
+        """GET /v1/mesh/devicenet/devices — list own and policy-granted trusted peer devices."""
+        data = self._client._request(
+            "GET",
+            "/v1/mesh/devicenet/devices",
+            accept_language=accept_language,
+        )
+        return [MeshDevice.model_validate(item) for item in (data.get("devices") or [])]
+
 
 class AsyncNodesResource(AsyncResource):
-    """Asynchronous client for DeviceNet nodes and one-time pairing endpoints."""
+    """Asynchronous client for DeviceNet nodes, one-time pairing, and mesh wire endpoints."""
 
     async def list(
         self,
@@ -185,14 +331,34 @@ class AsyncNodesResource(AsyncResource):
         *,
         display_name: str | None = None,
         capabilities: list[str] | None = None,
+        allow_remote_access: bool | None = None,
+        derp_public_key: str | None = None,
         extra: dict[str, Any] | None = None,
         accept_language: str | None = None,
     ) -> Node:
-        """PATCH /v1/nodes/{id} — update node display name, capabilities, or metadata."""
+        """PATCH /v1/nodes/{id} — update node display name, capabilities, access, DERP key, or metadata."""
         data = await self._client._request(
             "PATCH",
             f"/v1/nodes/{quote_segment(node_id)}",
-            json=_update_node_payload(display_name, capabilities, extra),
+            json=_update_node_payload(
+                display_name, capabilities, allow_remote_access, derp_public_key, extra
+            ),
+            accept_language=accept_language,
+        )
+        return Node.model_validate(data)
+
+    async def set_remote_access(
+        self,
+        node_id: str,
+        allow_remote_access: bool,
+        *,
+        accept_language: str | None = None,
+    ) -> Node:
+        """PUT /v1/nodes/{id}/access — toggle persisted allow_remote_access flag."""
+        data = await self._client._request(
+            "PUT",
+            f"/v1/nodes/{quote_segment(node_id)}/access",
+            json={"allow_remote_access": allow_remote_access},
             accept_language=accept_language,
         )
         return Node.model_validate(data)
@@ -210,16 +376,16 @@ class AsyncNodesResource(AsyncResource):
         self,
         *,
         ttl_seconds: int | None = None,
+        user_id: str | None = None,
+        external_id: str | None = None,
+        auth_provider: str | None = None,
         accept_language: str | None = None,
     ) -> PairingCode:
-        """POST /v1/pair/start — generate a short-lived one-time pairing code."""
-        payload: dict[str, Any] = {}
-        if ttl_seconds is not None:
-            payload["ttlSeconds"] = ttl_seconds
+        """POST /v1/pair/start — generate a short-lived one-time pairing code (supports admin delegation)."""
         data = await self._client._request(
             "POST",
             "/v1/pair/start",
-            json=payload,
+            json=_start_pairing_payload(ttl_seconds, user_id, external_id, auth_provider),
             accept_language=accept_language,
         )
         return PairingCode.model_validate(data)
@@ -241,3 +407,98 @@ class AsyncNodesResource(AsyncResource):
             accept_language=accept_language,
         )
         return PairExchangeResponse.model_validate(data)
+
+    async def complete_pairing(
+        self,
+        code: str,
+        *,
+        node_id: str | None = None,
+        ttl_seconds: int | None = None,
+        accept_language: str | None = None,
+    ) -> PairExchangeResponse:
+        """POST /v1/pair/complete — redeem a one-time pairing code for a signed node JWT."""
+        data = await self._client._request(
+            "POST",
+            "/v1/pair/complete",
+            json=_exchange_pairing_payload(code, node_id, ttl_seconds),
+            auth=False,
+            accept_language=accept_language,
+        )
+        return PairExchangeResponse.model_validate(data)
+
+    async def mesh_challenge(self, *, accept_language: str | None = None) -> dict[str, Any]:
+        """POST /v1/mesh/devicenet/challenge — request a single-use Ed25519 challenge nonce."""
+        return await self._client._request(
+            "POST",
+            "/v1/mesh/devicenet/challenge",
+            json={},
+            accept_language=accept_language,
+        )
+
+    async def mesh_register(
+        self,
+        payload: dict[str, Any],
+        *,
+        accept_language: str | None = None,
+    ) -> dict[str, Any]:
+        """POST /v1/mesh/devicenet/register — register a node (supports derp_public_key and allow_remote_access)."""
+        return await self._client._request(
+            "POST",
+            "/v1/mesh/devicenet/register",
+            json=payload,
+            accept_language=accept_language,
+        )
+
+    async def mesh_ready(
+        self,
+        terminal_id: str,
+        boot_id: str,
+        *,
+        derp_public_key: str | None = None,
+        accept_language: str | None = None,
+    ) -> OkResponse:
+        """POST /v1/mesh/devicenet/ready — heartbeat ready and optionally update derp_public_key."""
+        payload: dict[str, Any] = {"terminal_id": terminal_id, "boot_id": boot_id}
+        if derp_public_key is not None:
+            payload["derp_public_key"] = derp_public_key
+        data = await self._client._request(
+            "POST",
+            "/v1/mesh/devicenet/ready",
+            json=payload,
+            accept_language=accept_language,
+        )
+        return OkResponse.model_validate(data)
+
+    async def mesh_update_endpoints(
+        self,
+        terminal_id: str,
+        boot_id: str,
+        endpoints: list[str],
+        *,
+        derp_public_key: str | None = None,
+        accept_language: str | None = None,
+    ) -> OkResponse:
+        """POST /v1/mesh/devicenet/endpoints — update endpoints and optionally update derp_public_key."""
+        payload: dict[str, Any] = {
+            "terminal_id": terminal_id,
+            "boot_id": boot_id,
+            "endpoints": endpoints,
+        }
+        if derp_public_key is not None:
+            payload["derp_public_key"] = derp_public_key
+        data = await self._client._request(
+            "POST",
+            "/v1/mesh/devicenet/endpoints",
+            json=payload,
+            accept_language=accept_language,
+        )
+        return OkResponse.model_validate(data)
+
+    async def list_mesh_devices(self, *, accept_language: str | None = None) -> list[MeshDevice]:
+        """GET /v1/mesh/devicenet/devices — list own and policy-granted trusted peer devices."""
+        data = await self._client._request(
+            "GET",
+            "/v1/mesh/devicenet/devices",
+            accept_language=accept_language,
+        )
+        return [MeshDevice.model_validate(item) for item in (data.get("devices") or [])]

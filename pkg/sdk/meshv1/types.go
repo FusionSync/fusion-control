@@ -40,18 +40,20 @@ type ChallengeResponse struct {
 
 // RegisterRequest registers (or re-registers) a node with a signed nonce.
 type RegisterRequest struct {
-	TerminalID   string         `json:"terminal_id"`
-	DeviceNetID  string         `json:"device_net_id"`
-	PublicKey    string         `json:"public_key"`
-	Nonce        string         `json:"nonce"`
-	Signature    string         `json:"signature"`
-	BootID       string         `json:"boot_id"`
-	Kind         string         `json:"kind,omitempty"`
-	DisplayName  string         `json:"display_name,omitempty"`
-	Hostname     string         `json:"hostname,omitempty"`
-	Capabilities []string       `json:"capabilities,omitempty"`
-	Endpoints    []string       `json:"endpoints,omitempty"`
-	Extra        map[string]any `json:"extra,omitempty"`
+	TerminalID        string         `json:"terminal_id"`
+	DeviceNetID       string         `json:"device_net_id"`
+	PublicKey         string         `json:"public_key"`
+	DERPPublicKey     string         `json:"derp_public_key,omitempty"`
+	AllowRemoteAccess *bool          `json:"allow_remote_access,omitempty"`
+	Nonce             string         `json:"nonce"`
+	Signature         string         `json:"signature"`
+	BootID            string         `json:"boot_id"`
+	Kind              string         `json:"kind,omitempty"`
+	DisplayName       string         `json:"display_name,omitempty"`
+	Hostname          string         `json:"hostname,omitempty"`
+	Capabilities      []string       `json:"capabilities,omitempty"`
+	Endpoints         []string       `json:"endpoints,omitempty"`
+	Extra             map[string]any `json:"extra,omitempty"`
 }
 
 // ControlPlane is the realtime WebSocket signaling credential.
@@ -87,17 +89,19 @@ type RegisterResponse struct {
 	ConfigVersion int64          `json:"config_version"`
 }
 
-// EndpointsRequest updates observed endpoints (multiaddrs).
+// EndpointsRequest updates observed endpoints (multiaddrs) and optional DERP key.
 type EndpointsRequest struct {
-	TerminalID string   `json:"terminal_id"`
-	BootID     string   `json:"boot_id"`
-	Endpoints  []string `json:"endpoints"`
+	TerminalID    string   `json:"terminal_id"`
+	BootID        string   `json:"boot_id"`
+	Endpoints     []string `json:"endpoints"`
+	DERPPublicKey string   `json:"derp_public_key,omitempty"`
 }
 
-// ReadyRequest marks the node ready for inbound connections.
+// ReadyRequest marks the node ready for inbound connections and optionally updates DERP key.
 type ReadyRequest struct {
-	TerminalID string `json:"terminal_id"`
-	BootID     string `json:"boot_id"`
+	TerminalID    string `json:"terminal_id"`
+	BootID        string `json:"boot_id"`
+	DERPPublicKey string `json:"derp_public_key,omitempty"`
 }
 
 // TokenResponse refreshes the signaling channel credential.
@@ -110,19 +114,35 @@ type ICEServersResponse struct {
 	ICEServers []ICEServer `json:"ice_servers"`
 }
 
-// Device is one entry of the visible device directory.
+// GrantedPolicySummary summarizes one active policy rule granting/governing access to a peer device.
+type GrantedPolicySummary struct {
+	Domain     string          `json:"domain"`
+	Action     string          `json:"action"`
+	Effect     string          `json:"effect"`
+	Source     string          `json:"source"`
+	Conditions json.RawMessage `json:"conditions,omitempty"`
+	ExpiresAt  *time.Time      `json:"expires_at,omitempty"`
+}
+
+// Device is one entry of the visible device directory (own devices + trusted cross-user peers).
 type Device struct {
-	NodeID            string   `json:"node_id,omitempty"`
-	TerminalID        string   `json:"terminal_id"`
-	DeviceNetID       string   `json:"device_net_id"`
-	Kind              string   `json:"kind"`
-	DisplayName       string   `json:"display_name,omitempty"`
-	Hostname          string   `json:"hostname,omitempty"`
-	Capabilities      []string `json:"capabilities,omitempty"`
-	Online            bool     `json:"online"`
-	Presence          string   `json:"presence"` // online | offline | suspended | waking
-	AllowRemoteAccess bool     `json:"allow_remote_access"`
-	Endpoints         []string `json:"endpoints,omitempty"`
+	NodeID            string                 `json:"node_id,omitempty"`
+	TerminalID        string                 `json:"terminal_id"`
+	DeviceNetID       string                 `json:"device_net_id"`
+	PublicKey         string                 `json:"public_key,omitempty"`
+	DERPPublicKey     string                 `json:"derp_public_key,omitempty"`
+	OwnerUserID       string                 `json:"owner_user_id,omitempty"`
+	IsOwned           bool                   `json:"is_owned"`
+	Kind              string                 `json:"kind"`
+	DisplayName       string                 `json:"display_name,omitempty"`
+	Hostname          string                 `json:"hostname,omitempty"`
+	Capabilities      []string               `json:"capabilities,omitempty"`
+	Online            bool                   `json:"online"`
+	Presence          string                 `json:"presence"` // online | offline | suspended | waking
+	AllowRemoteAccess bool                   `json:"allow_remote_access"`
+	RevocationEpoch   int64                  `json:"revocation_epoch"`
+	GrantedPolicies   []GrantedPolicySummary `json:"granted_policies,omitempty"`
+	Endpoints         []string               `json:"endpoints,omitempty"`
 }
 
 // DevicesResponse lists devices visible to the caller.

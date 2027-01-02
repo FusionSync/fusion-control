@@ -67,9 +67,13 @@ func (s *Server) handleGetNode(c *gin.Context) {
 }
 
 type updateNodeRequest struct {
-	DisplayName  *string        `json:"displayName"`
-	Capabilities []string       `json:"capabilities"`
-	Extra        map[string]any `json:"extra"`
+	DisplayName            *string        `json:"displayName"`
+	Capabilities           []string       `json:"capabilities"`
+	AllowRemoteAccess      *bool          `json:"allowRemoteAccess"`
+	AllowRemoteAccessSnake *bool          `json:"allow_remote_access"`
+	DERPPublicKey          *string        `json:"derpPublicKey"`
+	DERPPublicKeySnake     *string        `json:"derp_public_key"`
+	Extra                  map[string]any `json:"extra"`
 }
 
 func (s *Server) handleUpdateNode(c *gin.Context) {
@@ -83,7 +87,51 @@ func (s *Server) handleUpdateNode(c *gin.Context) {
 		writeErr(c, http.StatusBadRequest, "bad_request", "invalid json")
 		return
 	}
-	view, err := s.deps.Mesh.UpdateNode(c.Request.Context(), p, id, req.DisplayName, req.Capabilities, req.Extra)
+	allowRemote := req.AllowRemoteAccess
+	if allowRemote == nil {
+		allowRemote = req.AllowRemoteAccessSnake
+	}
+	derpKey := req.DERPPublicKey
+	if derpKey == nil {
+		derpKey = req.DERPPublicKeySnake
+	}
+	view, err := s.deps.Mesh.UpdateNode(c.Request.Context(), p, id, mesh.UpdateNodeInput{
+		DisplayName:       req.DisplayName,
+		Capabilities:      req.Capabilities,
+		AllowRemoteAccess: allowRemote,
+		DERPPublicKey:     derpKey,
+		Extra:             req.Extra,
+	})
+	if err != nil {
+		mapDomainErr(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, view)
+}
+
+func (s *Server) handleUpdateNodeAccess(c *gin.Context) {
+	p := mustPrincipal(c)
+	id, ok := parseUUIDParam(c, "id")
+	if !ok {
+		return
+	}
+	var req struct {
+		AllowRemoteAccess      *bool `json:"allowRemoteAccess"`
+		AllowRemoteAccessSnake *bool `json:"allow_remote_access"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		writeErr(c, http.StatusBadRequest, "bad_request", "invalid json")
+		return
+	}
+	allow := req.AllowRemoteAccess
+	if allow == nil {
+		allow = req.AllowRemoteAccessSnake
+	}
+	if allow == nil {
+		writeErr(c, http.StatusBadRequest, "validation_error", "allow_remote_access is required")
+		return
+	}
+	view, err := s.deps.Mesh.SetNodeRemoteAccess(c.Request.Context(), p, id, *allow)
 	if err != nil {
 		mapDomainErr(c, err)
 		return
@@ -148,18 +196,20 @@ func (s *Server) handleMeshRegister(c *gin.Context) {
 	}
 
 	node, err := s.deps.Mesh.Register(c.Request.Context(), p, mesh.RegisterInput{
-		TerminalID:   req.TerminalID,
-		DeviceNetID:  req.DeviceNetID,
-		PublicKey:    pubKey,
-		Nonce:        nonce,
-		Signature:    sig,
-		BootID:       req.BootID,
-		Kind:         req.Kind,
-		DisplayName:  req.DisplayName,
-		Hostname:     req.Hostname,
-		Capabilities: req.Capabilities,
-		Endpoints:    req.Endpoints,
-		Extra:        req.Extra,
+		TerminalID:        req.TerminalID,
+		DeviceNetID:       req.DeviceNetID,
+		PublicKey:         pubKey,
+		DERPPublicKey:     req.DERPPublicKey,
+		AllowRemoteAccess: req.AllowRemoteAccess,
+		Nonce:             nonce,
+		Signature:         sig,
+		BootID:            req.BootID,
+		Kind:              req.Kind,
+		DisplayName:       req.DisplayName,
+		Hostname:          req.Hostname,
+		Capabilities:      req.Capabilities,
+		Endpoints:         req.Endpoints,
+		Extra:             req.Extra,
 	})
 	if err != nil {
 		mapDomainErr(c, err)
@@ -206,7 +256,7 @@ func (s *Server) handleMeshEndpoints(c *gin.Context) {
 		writeErr(c, http.StatusBadRequest, "bad_request", "invalid json")
 		return
 	}
-	if err := s.deps.Mesh.UpdateEndpoints(c.Request.Context(), p, req.TerminalID, req.BootID, req.Endpoints); err != nil {
+	if err := s.deps.Mesh.UpdateEndpoints(c.Request.Context(), p, req.TerminalID, req.BootID, req.Endpoints, req.DERPPublicKey); err != nil {
 		mapDomainErr(c, err)
 		return
 	}
@@ -220,7 +270,7 @@ func (s *Server) handleMeshReady(c *gin.Context) {
 		writeErr(c, http.StatusBadRequest, "bad_request", "invalid json")
 		return
 	}
-	if _, err := s.deps.Mesh.Ready(c.Request.Context(), p, req.TerminalID, req.BootID); err != nil {
+	if _, err := s.deps.Mesh.Ready(c.Request.Context(), p, req.TerminalID, req.BootID, req.DERPPublicKey); err != nil {
 		mapDomainErr(c, err)
 		return
 	}

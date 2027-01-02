@@ -27,11 +27,13 @@ import (
 
 // Sentinel errors for Mesh / Node / Connection services.
 var (
-	ErrNodeNotFound = errors.New("mesh: node not found")
-	ErrNodeArchived = errors.New("mesh: node is archived")
-	ErrStaleBoot    = errors.New("mesh: stale boot_id")
-	ErrForbidden    = errors.New("mesh: forbidden")
-	ErrInvalidInput = errors.New("mesh: invalid input")
+	ErrNodeNotFound         = errors.New("mesh: node not found")
+	ErrNodeArchived         = errors.New("mesh: node is archived")
+	ErrRemoteAccessDisabled = errors.New("mesh: target node has disabled remote access")
+	ErrInvalidDERPKey       = errors.New("mesh: invalid DERP Curve25519 public key")
+	ErrStaleBoot            = errors.New("mesh: stale boot_id")
+	ErrForbidden            = errors.New("mesh: forbidden")
+	ErrInvalidInput         = errors.New("mesh: invalid input")
 )
 
 // ReadyEvent is emitted whenever a node completes /devicenet/ready.
@@ -63,36 +65,41 @@ type WakeHook func(ctx context.Context, target store.Node, env signal.Envelope) 
 
 // NodeView combines persistent `nodes` columns with live Redis/memory presence metadata.
 type NodeView struct {
-	ID           uuid.UUID      `json:"id"`
-	DeviceNetID  string         `json:"deviceNetId"`
-	PublicKey    string         `json:"publicKey"`
-	OwnerID      uuid.UUID      `json:"ownerId"`
-	DisplayName  string         `json:"displayName"`
-	Capabilities []string       `json:"capabilities"`
-	Status       string         `json:"status"`
-	Presence     string         `json:"presence"`
-	BootID       string         `json:"bootId,omitempty"`
-	Endpoints    []string       `json:"endpoints,omitempty"`
-	LastSeenAt   *time.Time     `json:"lastSeenAt,omitempty"`
-	Extra        map[string]any `json:"extra,omitempty"`
-	CreatedAt    time.Time      `json:"createdAt"`
-	UpdatedAt    time.Time      `json:"updatedAt"`
+	ID                uuid.UUID      `json:"id"`
+	DeviceNetID       string         `json:"deviceNetId"`
+	PublicKey         string         `json:"publicKey"`
+	DERPPublicKey     string         `json:"derpPublicKey,omitempty"`
+	OwnerID           uuid.UUID      `json:"ownerId"`
+	DisplayName       string         `json:"displayName"`
+	Capabilities      []string       `json:"capabilities"`
+	Status            string         `json:"status"`
+	AllowRemoteAccess bool           `json:"allowRemoteAccess"`
+	RevocationEpoch   int64          `json:"revocationEpoch"`
+	Presence          string         `json:"presence"`
+	BootID            string         `json:"bootId,omitempty"`
+	Endpoints         []string       `json:"endpoints,omitempty"`
+	LastSeenAt        *time.Time     `json:"lastSeenAt,omitempty"`
+	Extra             map[string]any `json:"extra,omitempty"`
+	CreatedAt         time.Time      `json:"createdAt"`
+	UpdatedAt         time.Time      `json:"updatedAt"`
 }
 
 // RegisterInput is the decoded input for POST /v1/mesh/devicenet/register.
 type RegisterInput struct {
-	TerminalID   string
-	DeviceNetID  string
-	PublicKey    []byte
-	Nonce        []byte
-	Signature    []byte
-	BootID       string
-	Kind         string
-	DisplayName  string
-	Hostname     string
-	Capabilities []string
-	Endpoints    []string
-	Extra        map[string]any
+	TerminalID        string
+	DeviceNetID       string
+	PublicKey         []byte
+	DERPPublicKey     string
+	AllowRemoteAccess *bool
+	Nonce             []byte
+	Signature         []byte
+	BootID            string
+	Kind              string
+	DisplayName       string
+	Hostname          string
+	Capabilities      []string
+	Endpoints         []string
+	Extra             map[string]any
 }
 
 // ListNodesFilter filters GET /v1/nodes.
@@ -275,7 +282,28 @@ func (s *Service) Register(ctx context.Context, p auth.Principal, in RegisterInp
 		extraMap["hostname"] = in.Hostname
 	}
 
-	var node store.Node
+	rawDERPKey := strings.TrimSpace(in.DERPPublicKey)
+	if rawDERPKey == "" {
+		if v, ok := extraMap["derp_public_key"].(string); ok && strings.TrimSpace(v) != "" {
+			rawDERPKey = strings.TrimSpace(v)
+		} else if v, ok := extraMap["derp_node_key"].(string); ok && strings.TrimSpace(v) != "" {
+			rawDERPKey = strings.TrimSpace(v)
+		}
+	}
+	var derpKeyPtr *string
+	if rawDERPKey != "" {
+		normDERP, nerr := NormalizeDERPPublicKey(rawDERPKey)
+		if nerr != nil {
+			return store.Node{}, fmt.Errorf("%w: %v", ErrInvalidDERPKey, nerr)
+		}
+		derpKeyPtr = &normDERP
+	}
+
+	var (
+		node                store.Node
+		accessChanged       bool
+		newAllowRemoteState bool
+	)
 	err = s.db.WithContext(ctx).Where("device_net_id = ?", derivedID).First(&node).Error
 	if err == nil {
 		if node.Status == store.NodeStatusArchived {
@@ -301,6 +329,17 @@ func (s *Service) Register(ctx context.Context, p auth.Principal, in RegisterInp
 			"updated_by":   p.UserID,
 			"updated_at":   s.clk.Now().UTC(),
 		}
+		if derpKeyPtr != nil {
+			updates["derp_public_key"] = *derpKeyPtr
+		}
+		if in.AllowRemoteAccess != nil && *in.AllowRemoteAccess != node.AllowRemoteAccess {
+			updates["allow_remote_access"] = *in.AllowRemoteAccess
+			accessChanged = true
+			newAllowRemoteState = *in.AllowRemoteAccess
+			if !*in.AllowRemoteAccess {
+				updates["revocation_epoch"] = gorm.Expr("revocation_epoch + 1")
+			}
+		}
 		if uerr := s.db.WithContext(ctx).Model(&node).Updates(updates).Error; uerr != nil {
 			return store.Node{}, uerr
 		}
@@ -316,24 +355,43 @@ func (s *Service) Register(ctx context.Context, p auth.Principal, in RegisterInp
 		if disp == "" {
 			disp = derivedID
 		}
+		allowRemote := true
+		if in.AllowRemoteAccess != nil {
+			allowRemote = *in.AllowRemoteAccess
+		}
 		node = store.Node{
 			BaseModel: store.BaseModel{
 				CreatedBy: &p.UserID,
 				UpdatedBy: &p.UserID,
 				Extra:     datatypes.JSON(extraBytes),
 			},
-			DeviceNetID:  derivedID,
-			PublicKey:    rawPub,
-			OwnerID:      p.UserID,
-			DisplayName:  disp,
-			Capabilities: datatypes.JSON(capsJSON),
-			Status:       store.NodeStatusActive,
+			DeviceNetID:       derivedID,
+			PublicKey:         rawPub,
+			DERPPublicKey:     derpKeyPtr,
+			OwnerID:           p.UserID,
+			DisplayName:       disp,
+			Capabilities:      datatypes.JSON(capsJSON),
+			Status:            store.NodeStatusActive,
+			AllowRemoteAccess: allowRemote,
+			RevocationEpoch:   1,
 		}
+		// GORM skips zero-value booleans on Create when the struct tag has default:true;
+		// force explicit column selection so allow_remote_access=false persists truthfully!
 		if cerr := s.db.WithContext(ctx).Create(&node).Error; cerr != nil {
 			return store.Node{}, cerr
 		}
+		if !allowRemote {
+			if uerr := s.db.WithContext(ctx).Model(&node).Update("allow_remote_access", false).Error; uerr != nil {
+				return store.Node{}, uerr
+			}
+			node.AllowRemoteAccess = false
+		}
 	} else {
 		return store.Node{}, err
+	}
+
+	if accessChanged {
+		s.BroadcastNodeAccessChanged(ctx, node, newAllowRemoteState, "register_update")
 	}
 
 	// Update live presence cache with fresh boot_id and endpoints.
@@ -389,19 +447,32 @@ func (s *Service) ResolveNode(ctx context.Context, identifier string) (store.Nod
 	return store.Node{}, ErrNodeNotFound
 }
 
-// VerifyDERPClient checks whether a Tailscale derper NodePublic key belongs to a
-// registered, active node. Fail-closed: malformed, unknown, or archived keys return false.
+// VerifyDERPClient checks whether a Tailscale derper Curve25519 NodePublic key belongs to
+// a registered, active non-archived node. Fail-closed: malformed, unknown, or archived keys
+// always return false.
 //
-// Supported match modes:
-//   - "extra_only": matches only nodes.extra["derp_node_key"] (normalized hex or nodekey:<hex>).
-//   - "extra_or_pubkey" (default): matches nodes.extra["derp_node_key"] first, then falls back
-//     to direct 32-byte nodes.public_key comparison.
+// Lookup order:
+//  1. Indexed `nodes.derp_public_key` column on active nodes (O(1) ADR-0004 closure).
+//  2. Legacy `nodes.extra["derp_node_key"]` on active nodes.
+//  3. When matchMode is empty or "extra_or_pubkey", falls back to exact 32-byte `nodes.public_key`.
 func (s *Service) VerifyDERPClient(ctx context.Context, nodePublic, matchMode string) (bool, error) {
 	normHex, rawKey, ok := normalizeDERPNodePublic(nodePublic)
 	if !ok {
 		return false, nil
 	}
 
+	// 1. O(1) indexed lookup on dedicated Curve25519 `derp_public_key` column (active nodes only).
+	var exactCount int64
+	if err := s.db.WithContext(ctx).Model(&store.Node{}).
+		Where("status = ? AND derp_public_key = ?", store.NodeStatusActive, normHex).
+		Count(&exactCount).Error; err != nil {
+		return false, err
+	}
+	if exactCount > 0 {
+		return true, nil
+	}
+
+	// 2. Backwards-compatible fallback for legacy extra["derp_node_key"] and optional public_key match.
 	var activeNodes []store.Node
 	if err := s.db.WithContext(ctx).Where("status = ?", store.NodeStatusActive).Find(&activeNodes).Error; err != nil {
 		return false, err
@@ -422,8 +493,8 @@ func (s *Service) VerifyDERPClient(ctx context.Context, nodePublic, matchMode st
 	return false, nil
 }
 
-// UpdateEndpoints updates cached multiaddr endpoints if boot_id matches.
-func (s *Service) UpdateEndpoints(ctx context.Context, p auth.Principal, identifier, bootID string, endpoints []string) error {
+// UpdateEndpoints updates cached multiaddr endpoints (and optional Curve25519 DERP key) if boot_id matches.
+func (s *Service) UpdateEndpoints(ctx context.Context, p auth.Principal, identifier, bootID string, endpoints []string, derpPublicKey ...string) error {
 	node, err := s.ResolveNode(ctx, identifier)
 	if err != nil {
 		return err
@@ -438,6 +509,19 @@ func (s *Service) UpdateEndpoints(ctx context.Context, p auth.Principal, identif
 	if ok && st.BootID != "" && bootID != "" && st.BootID != bootID {
 		return ErrStaleBoot
 	}
+	if len(derpPublicKey) > 0 && strings.TrimSpace(derpPublicKey[0]) != "" {
+		normDERP, nerr := NormalizeDERPPublicKey(derpPublicKey[0])
+		if nerr != nil {
+			return fmt.Errorf("%w: %v", ErrInvalidDERPKey, nerr)
+		}
+		if err := s.db.WithContext(ctx).Model(&node).Updates(map[string]any{
+			"derp_public_key": normDERP,
+			"updated_by":      p.UserID,
+			"updated_at":      s.clk.Now().UTC(),
+		}).Error; err != nil {
+			return err
+		}
+	}
 	st.Endpoints = append([]string(nil), endpoints...)
 	if bootID != "" {
 		st.BootID = bootID
@@ -447,8 +531,8 @@ func (s *Service) UpdateEndpoints(ctx context.Context, p auth.Principal, identif
 }
 
 // Ready marks a node online if boot_id matches current boot generation, refreshes presence TTL,
-// and notifies Ready hooks (flushing held Click-to-Wake signals).
-func (s *Service) Ready(ctx context.Context, p auth.Principal, identifier, bootID string) (store.Node, error) {
+// optionally updates Curve25519 DERP public key, and notifies Ready hooks (flushing held Click-to-Wake signals).
+func (s *Service) Ready(ctx context.Context, p auth.Principal, identifier, bootID string, derpPublicKey ...string) (store.Node, error) {
 	node, err := s.ResolveNode(ctx, identifier)
 	if err != nil {
 		return store.Node{}, err
@@ -462,6 +546,20 @@ func (s *Service) Ready(ctx context.Context, p auth.Principal, identifier, bootI
 	st, ok, _ := s.presence.GetPresence(ctx, node.ID.String())
 	if ok && st.BootID != "" && bootID != "" && st.BootID != bootID {
 		return store.Node{}, ErrStaleBoot
+	}
+	if len(derpPublicKey) > 0 && strings.TrimSpace(derpPublicKey[0]) != "" {
+		normDERP, nerr := NormalizeDERPPublicKey(derpPublicKey[0])
+		if nerr != nil {
+			return store.Node{}, fmt.Errorf("%w: %v", ErrInvalidDERPKey, nerr)
+		}
+		if err := s.db.WithContext(ctx).Model(&node).Updates(map[string]any{
+			"derp_public_key": normDERP,
+			"updated_by":      p.UserID,
+			"updated_at":      s.clk.Now().UTC(),
+		}).Error; err != nil {
+			return store.Node{}, err
+		}
+		node.DERPPublicKey = &normDERP
 	}
 	if bootID != "" {
 		st.BootID = bootID
@@ -591,8 +689,17 @@ func (s *Service) ListNodes(ctx context.Context, p auth.Principal, f ListNodesFi
 	return out, nil
 }
 
-// UpdateNode patches display_name, capabilities, and/or extra on an active node.
-func (s *Service) UpdateNode(ctx context.Context, p auth.Principal, id uuid.UUID, displayName *string, capabilities []string, extra map[string]any) (NodeView, error) {
+// UpdateNodeInput carries mutable fields for PATCH /v1/nodes/:id.
+type UpdateNodeInput struct {
+	DisplayName       *string
+	Capabilities      []string
+	AllowRemoteAccess *bool
+	DERPPublicKey     *string
+	Extra             map[string]any
+}
+
+// UpdateNode patches display_name, capabilities, allow_remote_access, derp_public_key, and/or extra on a node.
+func (s *Service) UpdateNode(ctx context.Context, p auth.Principal, id uuid.UUID, in UpdateNodeInput) (NodeView, error) {
 	var n store.Node
 	if err := s.db.WithContext(ctx).First(&n, "id = ?", id).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -607,16 +714,38 @@ func (s *Service) UpdateNode(ctx context.Context, p auth.Principal, id uuid.UUID
 		"updated_by": p.UserID,
 		"updated_at": s.clk.Now().UTC(),
 	}
-	if displayName != nil {
-		updates["display_name"] = strings.TrimSpace(*displayName)
+	if in.DisplayName != nil {
+		updates["display_name"] = strings.TrimSpace(*in.DisplayName)
 	}
-	if capabilities != nil {
-		raw, _ := json.Marshal(capabilities)
+	if in.Capabilities != nil {
+		raw, _ := json.Marshal(in.Capabilities)
 		updates["capabilities"] = datatypes.JSON(raw)
 	}
-	if extra != nil {
+	if in.DERPPublicKey != nil {
+		trimmed := strings.TrimSpace(*in.DERPPublicKey)
+		if trimmed == "" {
+			updates["derp_public_key"] = nil
+		} else {
+			normDERP, nerr := NormalizeDERPPublicKey(trimmed)
+			if nerr != nil {
+				return NodeView{}, fmt.Errorf("%w: %v", ErrInvalidDERPKey, nerr)
+			}
+			updates["derp_public_key"] = normDERP
+		}
+	}
+	accessChanged := false
+	nextAllow := n.AllowRemoteAccess
+	if in.AllowRemoteAccess != nil && *in.AllowRemoteAccess != n.AllowRemoteAccess {
+		accessChanged = true
+		nextAllow = *in.AllowRemoteAccess
+		updates["allow_remote_access"] = nextAllow
+		if !nextAllow {
+			updates["revocation_epoch"] = gorm.Expr("revocation_epoch + 1")
+		}
+	}
+	if in.Extra != nil {
 		merged := n.ExtraMap()
-		for k, v := range extra {
+		for k, v := range in.Extra {
 			merged[k] = v
 		}
 		raw, _ := json.Marshal(merged)
@@ -628,11 +757,21 @@ func (s *Service) UpdateNode(ctx context.Context, p auth.Principal, id uuid.UUID
 	if err := s.db.WithContext(ctx).First(&n, "id = ?", id).Error; err != nil {
 		return NodeView{}, err
 	}
+	if accessChanged {
+		s.BroadcastNodeAccessChanged(ctx, n, nextAllow, "node_access_updated")
+	}
 	return s.ToNodeView(ctx, n), nil
 }
 
+// SetNodeRemoteAccess updates a node's persisted allow_remote_access flag (owner or admin),
+// bumping revocation_epoch and broadcasting real-time node.access_changed events when changed.
+func (s *Service) SetNodeRemoteAccess(ctx context.Context, p auth.Principal, id uuid.UUID, allow bool) (NodeView, error) {
+	return s.UpdateNode(ctx, p, id, UpdateNodeInput{AllowRemoteAccess: &allow})
+}
+
 // ArchiveNode marks a node status='archived' — NEVER hard-deleting the row!
-// Immediately severs active signaling WebSocket connections (1008) and invokes onArchive hook.
+// Bumps revocation_epoch, broadcasts real-time node.access_changed to peers,
+// immediately severs active signaling WebSocket connections (1008), and invokes onArchive hook.
 func (s *Service) ArchiveNode(ctx context.Context, actorID uuid.UUID, isAdmin bool, id uuid.UUID) (NodeView, error) {
 	var n store.Node
 	if err := s.db.WithContext(ctx).First(&n, "id = ?", id).Error; err != nil {
@@ -645,14 +784,19 @@ func (s *Service) ArchiveNode(ctx context.Context, actorID uuid.UUID, isAdmin bo
 		return NodeView{}, ErrForbidden
 	}
 	if err := s.db.WithContext(ctx).Model(&n).Updates(map[string]any{
-		"status":     store.NodeStatusArchived,
-		"updated_by": actorID,
-		"updated_at": s.clk.Now().UTC(),
+		"status":              store.NodeStatusArchived,
+		"allow_remote_access": false,
+		"revocation_epoch":    gorm.Expr("revocation_epoch + 1"),
+		"updated_by":          actorID,
+		"updated_at":          s.clk.Now().UTC(),
 	}).Error; err != nil {
 		return NodeView{}, err
 	}
-	n.Status = store.NodeStatusArchived
+	if err := s.db.WithContext(ctx).First(&n, "id = ?", id).Error; err != nil {
+		return NodeView{}, err
+	}
 	_ = s.SetPresence(ctx, n.ID, "offline", "")
+	s.BroadcastNodeAccessChanged(ctx, n, false, "node_archived")
 	if s.hub != nil {
 		s.hub.Disconnect(n.ID, websocket.ClosePolicyViolation)
 	}
@@ -665,8 +809,9 @@ func (s *Service) ArchiveNode(ctx context.Context, actorID uuid.UUID, isAdmin bo
 	return s.ToNodeView(ctx, n), nil
 }
 
-// SendSignal evaluates policy_rules (domain='mesh', action='connect'), checks WakeHook
-// for offline/suspended nodes linked via instances.node_id, and delivers over WebSocket Hub.
+// SendSignal evaluates policy_rules (domain='mesh', action='connect'), enforces truthful
+// allow_remote_access, checks WakeHook for offline/suspended nodes linked via instances.node_id,
+// and delivers over WebSocket Hub.
 func (s *Service) SendSignal(ctx context.Context, p auth.Principal, fromIdent, toIdent, toBootID, kind string, payload json.RawMessage) (WakeResult, error) {
 	target, err := s.ResolveNode(ctx, toIdent)
 	if err != nil {
@@ -674,6 +819,9 @@ func (s *Service) SendSignal(ctx context.Context, p auth.Principal, fromIdent, t
 	}
 	if target.Status == store.NodeStatusArchived {
 		return WakeResult{}, ErrNodeArchived
+	}
+	if !target.AllowRemoteAccess {
+		return WakeResult{Rejected: true, Reason: "remote_access_disabled"}, ErrRemoteAccessDisabled
 	}
 
 	// Enforce 4 Policy Iron Laws (Deny overrides even for owner; non-owner requires Allow).
@@ -751,13 +899,19 @@ func (s *Service) ListMeshDevices(ctx context.Context, p auth.Principal) ([]mesh
 			NodeID:            v.ID.String(),
 			TerminalID:        termID,
 			DeviceNetID:       v.DeviceNetID,
+			PublicKey:         v.PublicKey,
+			DERPPublicKey:     v.DERPPublicKey,
+			OwnerUserID:       v.OwnerID.String(),
+			IsOwned:           v.OwnerID == p.UserID,
 			Kind:              kind,
 			DisplayName:       v.DisplayName,
 			Hostname:          hostname,
 			Capabilities:      v.Capabilities,
 			Online:            v.Presence == "online",
 			Presence:          v.Presence,
-			AllowRemoteAccess: true,
+			AllowRemoteAccess: v.AllowRemoteAccess,
+			RevocationEpoch:   v.RevocationEpoch,
+			GrantedPolicies:   s.grantedPoliciesForPeer(ctx, p.UserID, v.ID),
 			Endpoints:         v.Endpoints,
 		})
 	}
@@ -776,21 +930,32 @@ func (s *Service) ToNodeView(ctx context.Context, n store.Node) NodeView {
 	if caps == nil {
 		caps = []string{}
 	}
+	var derpPub string
+	if n.DERPPublicKey != nil {
+		derpPub = *n.DERPPublicKey
+	}
+	epoch := n.RevocationEpoch
+	if epoch <= 0 {
+		epoch = 1
+	}
 	return NodeView{
-		ID:           n.ID,
-		DeviceNetID:  n.DeviceNetID,
-		PublicKey:    base64.StdEncoding.EncodeToString(n.PublicKey),
-		OwnerID:      n.OwnerID,
-		DisplayName:  n.DisplayName,
-		Capabilities: caps,
-		Status:       n.Status,
-		Presence:     st.Presence,
-		BootID:       st.BootID,
-		Endpoints:    st.Endpoints,
-		LastSeenAt:   lastSeen,
-		Extra:        n.ExtraMap(),
-		CreatedAt:    n.CreatedAt,
-		UpdatedAt:    n.UpdatedAt,
+		ID:                n.ID,
+		DeviceNetID:       n.DeviceNetID,
+		PublicKey:         base64.StdEncoding.EncodeToString(n.PublicKey),
+		DERPPublicKey:     derpPub,
+		OwnerID:           n.OwnerID,
+		DisplayName:       n.DisplayName,
+		Capabilities:      caps,
+		Status:            n.Status,
+		AllowRemoteAccess: n.AllowRemoteAccess,
+		RevocationEpoch:   epoch,
+		Presence:          st.Presence,
+		BootID:            st.BootID,
+		Endpoints:         st.Endpoints,
+		LastSeenAt:        lastSeen,
+		Extra:             n.ExtraMap(),
+		CreatedAt:         n.CreatedAt,
+		UpdatedAt:         n.UpdatedAt,
 	}
 }
 

@@ -1,8 +1,9 @@
-import { Navigate, Route, Routes } from 'react-router-dom';
+import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { Center, Loader } from '@mantine/core';
 import { useAuth } from './auth';
 import { ConsoleLayout } from './components/ConsoleLayout';
 import { AccountPage } from './pages/AccountPage';
+import { AuthorizeDevicePage } from './pages/AuthorizeDevicePage';
 import { CapabilitiesPage } from './pages/CapabilitiesPage';
 import { ConnectionsPage } from './pages/ConnectionsPage';
 import { ExtensionModulePage } from './pages/ExtensionModulePage';
@@ -11,10 +12,20 @@ import { InstancesPage } from './pages/InstancesPage';
 import { LoginPage } from './pages/LoginPage';
 import { NodesPage } from './pages/NodesPage';
 import { PoliciesPage } from './pages/PoliciesPage';
+import { PreAuthKeysPage } from './pages/PreAuthKeysPage';
 import { RelaysPage } from './pages/RelaysPage';
 import { SetupPage } from './pages/SetupPage';
 import { TopologyPage } from './pages/TopologyPage';
 import { UsersPage } from './pages/UsersPage';
+
+function UnauthenticatedRedirect() {
+  const location = useLocation();
+  const fullTarget = `${location.pathname}${location.search}`;
+  if (location.pathname === '/authorize') {
+    return <Navigate to={`/login?next=${encodeURIComponent(fullTarget)}`} replace />;
+  }
+  return <Navigate to="/login" replace />;
+}
 
 export function App() {
   const { loading, initialized, user } = useAuth();
@@ -40,7 +51,7 @@ export function App() {
     return (
       <Routes>
         <Route path="/login" element={<LoginPage />} />
-        <Route path="*" element={<Navigate to="/login" replace />} />
+        <Route path="*" element={<UnauthenticatedRedirect />} />
       </Routes>
     );
   }
@@ -49,8 +60,10 @@ export function App() {
 
   return (
     <Routes>
+      <Route path="/authorize" element={<AuthorizeDevicePage />} />
       <Route element={<ConsoleLayout />}>
         <Route path="/nodes" element={<NodesPage />} />
+        <Route path="/auth-keys" element={<PreAuthKeysPage />} />
         <Route path="/account" element={<AccountPage />} />
         <Route path="/compute/instances" element={<InstancesPage />} />
         <Route path="/modules/:moduleId/*" element={<ExtensionModulePage />} />

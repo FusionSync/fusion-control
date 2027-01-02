@@ -99,11 +99,102 @@ paths:
           description: Already initialized
   /v1/auth/login:
     post:
-      summary: Standalone local username/password login (bcrypt + JWT)
+      summary: Standalone local username/password login (bcrypt + JWT + rotating refresh token)
       security: []
       responses:
         "200":
           description: Authenticated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthTokenResponse"
+  /v1/auth/refresh:
+    post:
+      summary: Rotate refresh token and issue fresh access/refresh token pair (rejects replay)
+      security: []
+      responses:
+        "200":
+          description: Token pair rotated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthTokenResponse"
+  /v1/auth/logout:
+    post:
+      summary: Revoke refresh token family or all active sessions for caller
+      security: []
+      responses:
+        "200":
+          description: Logged out
+  /v1/auth/device/start:
+    post:
+      summary: Start RFC 8628 OAuth2 Device Authorization Grant
+      security: []
+      responses:
+        "200":
+          description: Device authorization started
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DeviceAuthStartResponse"
+  /v1/auth/device/poll:
+    post:
+      summary: Poll RFC 8628 device authorization status and redeem tokens once approved
+      security: []
+      responses:
+        "200":
+          description: Approved and tokens issued
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthTokenResponse"
+        "400":
+          description: RFC 8628 status (authorization_pending, slow_down, expired_token, access_denied)
+  /v1/auth/device/approve:
+    post:
+      summary: Approve or deny a pending user_code as the authenticated user
+      responses:
+        "200":
+          description: Device authorization updated
+  /v1/auth/keys:
+    get:
+      summary: List persistent device pre-auth keys (own keys or admin filtered)
+      responses:
+        "200":
+          description: Pre-auth key list
+    post:
+      summary: Create a persistent hashed pre-auth key (raw secret returned once)
+      responses:
+        "201":
+          description: Pre-auth key created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PreAuthKeyView"
+  /v1/auth/keys/{id}:
+    delete:
+      summary: Revoke a persistent device pre-auth key
+      responses:
+        "200":
+          description: Pre-auth key revoked
+  /v1/auth/preauth:
+    post:
+      summary: Exchange a device pre-auth key for an access/refresh token pair
+      security: []
+      responses:
+        "200":
+          description: Pre-auth key exchanged
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthTokenResponse"
+  /v1/auth/exchange:
+    post:
+      summary: Exchange a third-party JWT (JWKS) or opaque token (introspect) for a fusion-control session
+      security: []
+      responses:
+        "200":
+          description: External token exchanged and shadow user upserted
           content:
             application/json:
               schema:
@@ -203,6 +294,16 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/NodeView"
+  /v1/nodes/{id}/access:
+    put:
+      summary: Update a node's persisted allow_remote_access flag (owner or admin)
+      responses:
+        "200":
+          description: Node remote access updated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NodeView"
   /v1/nodes/{id}/archive:
     post:
       summary: Archive node (sets status='archived'; never hard-deletes)
@@ -215,13 +316,20 @@ paths:
                 $ref: "#/components/schemas/NodeView"
   /v1/pair/start:
     post:
-      summary: Generate short-lived one-time pairing code
+      summary: Generate short-lived one-time pairing code (supports admin-delegated user_id / external_id)
       responses:
         "200":
           description: Pairing code created
   /v1/pair/exchange:
     post:
-      summary: Exchange pairing code for signed node JWT
+      summary: Exchange pairing code for signed node JWT and refresh token
+      security: []
+      responses:
+        "200":
+          description: Node JWT issued
+  /v1/pair/complete:
+    post:
+      summary: Complete pairing code exchange for signed node JWT and refresh token (alias of /v1/pair/exchange)
       security: []
       responses:
         "200":
@@ -402,7 +510,17 @@ paths:
         "400":
           description: Validation error (missing or invalid domain/nodeId)
         "403":
-          description: No allowed actions in domain for target node
+          description: No allowed actions in domain or target node disabled remote access (remote_access_disabled)
+  /v1/policy/tickets:
+    post:
+      summary: Issue short-lived Ed25519 signed policy ticket (plural alias of /v1/policy/ticket)
+      responses:
+        "200":
+          description: Signed policy ticket issued
+        "400":
+          description: Validation error (missing or invalid domain/nodeId)
+        "403":
+          description: No allowed actions in domain or target node disabled remote access (remote_access_disabled)
 
   # 7. Console Extension Navigation
   /v1/console/modules:
@@ -634,19 +752,48 @@ components:
     AuthTokenResponse:
       type: object
       properties:
+        access_token: { type: string }
         token: { type: string }
+        refresh_token: { type: string }
+        expires_in: { type: integer }
+        token_type: { type: string }
         expiresAt: { type: string, format: date-time }
         user: { $ref: "#/components/schemas/UserView" }
+    DeviceAuthStartResponse:
+      type: object
+      properties:
+        device_code: { type: string }
+        user_code: { type: string }
+        verification_uri: { type: string }
+        verification_uri_complete: { type: string }
+        expires_in: { type: integer }
+        interval: { type: integer }
+    PreAuthKeyView:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        user_id: { type: string, format: uuid }
+        label: { type: string }
+        prefix: { type: string }
+        reusable: { type: boolean }
+        expires_at: { type: string, format: date-time }
+        used_count: { type: integer }
+        revoked_at: { type: string, format: date-time }
+        created_at: { type: string, format: date-time }
+        key: { type: string }
     NodeView:
       type: object
       properties:
         id: { type: string, format: uuid }
         deviceNetId: { type: string }
         publicKey: { type: string }
+        derpPublicKey: { type: string }
         ownerId: { type: string, format: uuid }
         displayName: { type: string }
         capabilities: { type: array, items: { type: string } }
         status: { type: string, enum: [active, archived] }
+        allowRemoteAccess: { type: boolean }
+        revocationEpoch: { type: integer }
         presence: { type: string }
         bootId: { type: string }
         endpoints: { type: array, items: { type: string } }
@@ -741,6 +888,8 @@ components:
         terminal_id: { type: string }
         device_net_id: { type: string }
         public_key: { type: string }
+        derp_public_key: { type: string }
+        allow_remote_access: { type: boolean }
         nonce: { type: string }
         signature: { type: string }
         boot_id: { type: string }
@@ -785,11 +934,13 @@ components:
         terminal_id: { type: string }
         boot_id: { type: string }
         endpoints: { type: array, items: { type: string } }
+        derp_public_key: { type: string }
     MeshReadyRequest:
       type: object
       properties:
         terminal_id: { type: string }
         boot_id: { type: string }
+        derp_public_key: { type: string }
     MeshTokenResponse:
       type: object
       properties:
@@ -798,12 +949,25 @@ components:
       type: object
       properties:
         ice_servers: { type: array, items: { $ref: "#/components/schemas/MeshICEServer" } }
+    MeshGrantedPolicySummary:
+      type: object
+      properties:
+        domain: { type: string }
+        action: { type: string }
+        effect: { type: string }
+        source: { type: string }
+        conditions: { type: object }
+        expires_at: { type: string, format: date-time }
     MeshDevice:
       type: object
       properties:
         node_id: { type: string }
         terminal_id: { type: string }
         device_net_id: { type: string }
+        public_key: { type: string }
+        derp_public_key: { type: string }
+        owner_user_id: { type: string }
+        is_owned: { type: boolean }
         kind: { type: string }
         display_name: { type: string }
         hostname: { type: string }
@@ -811,6 +975,8 @@ components:
         online: { type: boolean }
         presence: { type: string }
         allow_remote_access: { type: boolean }
+        revocation_epoch: { type: integer }
+        granted_policies: { type: array, items: { $ref: "#/components/schemas/MeshGrantedPolicySummary" } }
         endpoints: { type: array, items: { type: string } }
     MeshDevicesResponse:
       type: object

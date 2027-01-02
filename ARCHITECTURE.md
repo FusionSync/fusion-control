@@ -56,24 +56,27 @@ flowchart TB
 | `internal/control/mesh` | Ed25519 challenge/proof verification, deterministic `device_net_id` derivation, soft-archive node lifecycle, signal dispatch, `connection_records` audit, and DERP client key verification. |
 | `internal/control/policy` | Pure domain-agnostic ACL engine (`admin > external > owner`, Deny-Overrides), empty capability registry, `DomainHandler` callback pipeline, and Ed25519 offline ticket signer. |
 | `internal/control/ice` | `relay_endpoints` CRUD (`derp` primary, `stun`, `turn`), AES-256-GCM auth encryption, dynamic client DERP/STUN/TURN config generation, and coturn HMAC-SHA1 credential minting. |
-| `internal/control/auth` | Initial admin setup lock (`409`), bcrypt local auth, HS256 JWTs, external shadow user upsert, and one-time pairing codes. |
-| `internal/control/signal` | `gorilla/websocket` signaling hub keyed by `node_id` with immediate policy-violation disconnect (`1008`). |
+| `internal/control/auth` | Initial admin setup lock (`409`), bcrypt local auth, short-lived HS256 JWTs + rotating SHA-256 refresh tokens (family replay revocation), RFC 8628 Device Authorization Grant, persistent hashed Pre-Auth Keys, third-party token exchange (`jwks` RS256/ES256/EdDSA and `introspect`), external shadow user upsert, and admin-delegated one-time pairing codes. |
+| `internal/control/signal` | `gorilla/websocket` signaling hub keyed by `node_id` with optional Redis Pub/Sub cross-replica fan-out, real-time `policy.revoked` / `node.access_changed` push, and immediate policy-violation disconnect (`1008`). |
 | `internal/control/store` | PostgreSQL 16 + pure-Go SQLite GORM connector, embedded `goose/v3` core migrations, `MigrateFS` for isolated module migrations, and AES-256-GCM cipher. |
 | `internal/control/lease` | `go-redis/v9` and in-memory implementations of distributed `Store` (fenced epoch leases), `PresenceStore`, and `PairingStore`. |
 
 ## 2. Data Model and Invariants
 
-### Core Connectivity Schema (Always Migrated — Exactly 5 Tables)
+### Core Connectivity & Auth Schema (Always Migrated — 8 Core Tables)
 
 1. **`users`**: `auth_provider` + `auth_subject` unique pair; SQL `CHECK (auth_provider = 'local' OR password_hash IS NULL)`.
-2. **`nodes`**: `public_key` must be exactly 32 raw Ed25519 bytes; `device_net_id = "dn_" + hex(sha256(public_key))[:32]`. **Invariant**: retired nodes are ONLY marked `status = 'archived'` and never hard-deleted.
+2. **`nodes`**: `public_key` must be exactly 32 raw Ed25519 bytes; `device_net_id = "dn_" + hex(sha256(public_key))[:32]`; persisted truthful `allow_remote_access`, indexed Curve25519 `derp_public_key` (ADR-0004 closure), and monotonic `revocation_epoch`. **Invariant**: retired nodes are ONLY marked `status = 'archived'` and never hard-deleted.
 3. **`relay_endpoints`**: `kind IN ('derp', 'stun', 'turn')`; `auth_config` is encrypted at rest with AES-256-GCM and never returned in API responses.
 4. **`connection_records`**: append-only range-partitioned table (`PARTITION BY RANGE (started_at)` with `connection_records_default`), zero foreign keys, `path_kind IN ('lan', 'p2p', 'turn', 'derp', 'relay')`.
 5. **`policy_rules`**: source-prioritized ACL (`admin=100`, `external=50`, `owner=10`), 7-column unique key `(source, domain, subject_type, subject_id, resource_type, resource_id, action)`, open `domain`/`resource_type`/`action` strings.
+6. **`auth_refresh_tokens`**: SHA-256 hashed rotating refresh tokens grouped by `family_id` for atomic rotation and replay-detection family revocation.
+7. **`auth_device_codes`**: RFC 8628 OAuth2 Device Authorization Grant state (`device_code_hash`, `user_code`, `status`, `approved_user_id`, polling interval).
+8. **`auth_preauth_keys`**: persistent SHA-256 hashed headless/self-hosted onboarding keys (`prefix`, `reusable`, `used_count`, `expires_at`, `revoked_at`).
 
 ### Optional Compute Module Schema (`FUSION_MODULE_COMPUTE=true` — Isolated Table)
 
-6. **`instances`** (migrated via `goose_db_version_compute` only when compute is enabled):
+9. **`instances`** (migrated via `goose_db_version_compute` only when compute is enabled):
    - **Zero foreign keys**: `node_id` is nullable with a partial unique index (`WHERE node_id IS NOT NULL`), auto-backfilled by `OnNodeRegister` when an in-slot node enrolls.
    - `provider IN ('supervisor_slot', 'k8s_container', 'cloud_vm')`; `desired_state IN ('running', 'stopped')`; `phase IN ('pending', 'running', 'suspended', 'stopped', 'error')`.
    - `lease_epoch` is incremented atomically via DB CAS (`WHERE id = ? AND lease_epoch = ?`) and propagated to executors via `southboundv1.Lease.Epoch` for split-brain fencing.

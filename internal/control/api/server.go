@@ -224,13 +224,20 @@ func (s *Server) registerRoutes() {
 	v1 := s.engine.Group("/v1")
 	s.v1Group = v1
 
-	// 1. Auth (public setup/login + authenticated me/password)
+	// 1. Auth (public setup/login/refresh/logout/device/preauth/exchange + authenticated me/password/device-approve/keys)
 	v1.GET("/auth/setup-status", s.handleSetupStatus)
 	v1.POST("/auth/setup", s.handleSetup)
 	v1.POST("/auth/login", s.handleLogin)
+	v1.POST("/auth/refresh", s.handleRefresh)
+	v1.POST("/auth/logout", s.handleLogout)
+	v1.POST("/auth/device/start", s.handleDeviceAuthStart)
+	v1.POST("/auth/device/poll", s.handleDeviceAuthPoll)
+	v1.POST("/auth/preauth", s.handlePreAuthExchange)
+	v1.POST("/auth/exchange", s.handleExternalExchange)
 
-	// Pairing exchange is unauthenticated (redeems one-time code).
+	// Pairing exchange/complete is unauthenticated (redeems one-time code).
 	v1.POST("/pair/exchange", s.handlePairExchange)
+	v1.POST("/pair/complete", s.handlePairExchange)
 
 	// Authenticated /v1 group
 	authed := v1.Group("", s.authMiddleware())
@@ -241,6 +248,10 @@ func (s *Server) registerRoutes() {
 		// 1. Auth (authenticated)
 		authed.GET("/auth/me", s.handleAuthMe)
 		authed.PUT("/auth/password", s.handleChangePassword)
+		authed.POST("/auth/device/approve", s.handleDeviceAuthApprove)
+		authed.POST("/auth/keys", s.handleCreatePreAuthKey)
+		authed.GET("/auth/keys", s.handleListPreAuthKeys)
+		authed.DELETE("/auth/keys/:id", s.handleRevokePreAuthKey)
 
 		// 2. Users
 		authed.GET("/users", s.requireAdmin(), s.handleListUsers)
@@ -255,6 +266,7 @@ func (s *Server) registerRoutes() {
 		authed.GET("/nodes", s.handleListNodes)
 		authed.GET("/nodes/:id", s.handleGetNode)
 		authed.PATCH("/nodes/:id", s.handleUpdateNode)
+		authed.PUT("/nodes/:id/access", s.handleUpdateNodeAccess)
 		authed.POST("/nodes/:id/archive", s.handleArchiveNode)
 
 		// 4. Relays (DERP primary + STUN/TURN)
@@ -275,6 +287,7 @@ func (s *Server) registerRoutes() {
 		authed.GET("/policy/capabilities", s.handleListCapabilities)
 		authed.POST("/policy/capabilities", s.requireAdmin(), s.handleRegisterCapabilities)
 		authed.POST("/policy/ticket", s.handleIssuePolicyTicket)
+		authed.POST("/policy/tickets", s.handleIssuePolicyTicket)
 
 		// 7. Console Extension Navigation
 		authed.GET("/console/modules", s.handleListConsoleModules)
@@ -403,6 +416,22 @@ func mapDomainErr(c *gin.Context, err error) {
 		writeLocalizedErr(c, http.StatusUnauthorized, "unauthenticated", "err.invalid_credential", nil, err.Error())
 	case errors.Is(err, auth.ErrInvalidPairing):
 		writeLocalizedErr(c, http.StatusUnauthorized, "unauthenticated", "err.invalid_pairing", nil, err.Error())
+	case errors.Is(err, auth.ErrInvalidRefreshToken):
+		writeLocalizedErr(c, http.StatusUnauthorized, "invalid_refresh_token", "err.invalid_refresh_token", nil, err.Error())
+	case errors.Is(err, auth.ErrRefreshTokenReused):
+		writeLocalizedErr(c, http.StatusUnauthorized, "refresh_token_reused", "err.refresh_token_reused", nil, err.Error())
+	case errors.Is(err, auth.ErrInvalidPreAuthKey):
+		writeLocalizedErr(c, http.StatusUnauthorized, "invalid_preauth_key", "err.invalid_preauth_key", nil, err.Error())
+	case errors.Is(err, auth.ErrPreAuthKeyNotFound):
+		writeLocalizedErr(c, http.StatusNotFound, "not_found", "err.preauth_key_not_found", nil, err.Error())
+	case errors.Is(err, auth.ErrDeviceAuthNotFound):
+		writeLocalizedErr(c, http.StatusNotFound, "invalid_user_code", "err.invalid_user_code", nil, err.Error())
+	case errors.Is(err, auth.ErrDeviceAuthExpired):
+		writeLocalizedErr(c, http.StatusBadRequest, "expired_token", "err.device_auth_expired", nil, err.Error())
+	case errors.Is(err, auth.ErrExternalAuthDisabled):
+		writeLocalizedErr(c, http.StatusForbidden, "external_auth_disabled", "err.external_auth_disabled", nil, err.Error())
+	case errors.Is(err, auth.ErrExternalAuthFailed):
+		writeLocalizedErr(c, http.StatusUnauthorized, "external_auth_failed", "err.external_auth_failed", nil, err.Error())
 	case errors.Is(err, auth.ErrUnauthenticated):
 		writeLocalizedErr(c, http.StatusUnauthorized, "unauthenticated", "err.unauthenticated", nil, err.Error())
 	case errors.Is(err, auth.ErrUserDisabled):
@@ -413,6 +442,10 @@ func mapDomainErr(c *gin.Context, err error) {
 		writeLocalizedErr(c, http.StatusBadRequest, "bad_request", "err.external_password", nil, err.Error())
 	case errors.Is(err, mesh.ErrDeviceNetIDMismatch):
 		writeLocalizedErr(c, http.StatusBadRequest, "bad_request", "err.device_net_id_mismatch", nil, err.Error())
+	case errors.Is(err, mesh.ErrInvalidDERPKey):
+		writeLocalizedErr(c, http.StatusBadRequest, "invalid_derp_key", "err.invalid_derp_key", nil, err.Error())
+	case errors.Is(err, mesh.ErrRemoteAccessDisabled):
+		writeLocalizedErr(c, http.StatusForbidden, "remote_access_disabled", "err.remote_access_disabled", nil, err.Error())
 	case errors.Is(err, policy.ErrDomainRequired):
 		writeLocalizedErr(c, http.StatusBadRequest, "validation_error", "err.policy_domain_required", nil, err.Error())
 	case errors.Is(err, policy.ErrInvalidRule):

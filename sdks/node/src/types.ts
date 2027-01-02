@@ -82,9 +82,78 @@ export interface User {
 }
 
 export interface AuthTokenResponse {
+  access_token?: string;
   token: string;
+  refresh_token?: string;
+  expires_in?: number;
+  token_type?: string;
   expiresAt: string;
   user: User;
+}
+
+export interface RefreshTokenRequest {
+  refresh_token: string;
+}
+
+export interface LogoutRequest {
+  refresh_token?: string;
+  all?: boolean;
+}
+
+export interface DeviceAuthStartRequest {
+  client_name?: string;
+  scope?: string;
+}
+
+export interface DeviceAuthStartResponse {
+  device_code: string;
+  user_code: string;
+  verification_uri: string;
+  verification_uri_complete: string;
+  expires_in: number;
+  interval: number;
+}
+
+export interface DeviceAuthApproveRequest {
+  user_code: string;
+  approve?: boolean;
+}
+
+export interface DeviceAuthApproveResponse {
+  ok: boolean;
+  status: string;
+  user_code: string;
+}
+
+export interface PreAuthKey {
+  id: string;
+  user_id: string;
+  label: string;
+  prefix: string;
+  reusable: boolean;
+  expires_at?: string;
+  used_count: number;
+  revoked_at?: string;
+  created_at: string;
+  /** Returned exactly once when the key is created. */
+  key?: string;
+}
+
+export interface CreatePreAuthKeyRequest {
+  label?: string;
+  reusable?: boolean;
+  expires_in_seconds?: number;
+  expires_at?: string | Date;
+  user_id?: string;
+}
+
+export interface PreAuthExchangeRequest {
+  preauth_key: string;
+  device_name?: string;
+}
+
+export interface ExternalExchangeRequest {
+  external_token: string;
 }
 
 // ---------------------------------------------------------------------------
@@ -134,10 +203,13 @@ export interface Node {
   id: string;
   deviceNetId: string;
   publicKey: string;
+  derpPublicKey?: string;
   ownerId: string;
   displayName: string;
   capabilities: string[];
   status: NodeStatus;
+  allowRemoteAccess: boolean;
+  revocationEpoch: number;
   presence: string;
   bootId?: string;
   endpoints?: string[];
@@ -156,11 +228,16 @@ export interface ListNodesFilter {
 export interface UpdateNodeRequest {
   displayName?: string;
   capabilities?: string[];
+  allowRemoteAccess?: boolean;
+  derpPublicKey?: string;
   extra?: Record<string, unknown>;
 }
 
 export interface StartPairingRequest {
   ttlSeconds?: number;
+  userId?: string;
+  externalId?: string;
+  authProvider?: string;
 }
 
 export interface PairingCode {
@@ -175,11 +252,88 @@ export interface ExchangePairingRequest {
 }
 
 export interface PairExchangeResponse {
+  access_token?: string;
   token: string;
+  refresh_token?: string;
+  expires_in?: number;
+  token_type?: string;
   tenantId: string;
   userId: string;
   subject: string;
   expiresAt: string;
+  user?: User;
+}
+
+export interface MeshRegisterRequest {
+  terminal_id: string;
+  device_net_id: string;
+  public_key: string;
+  derp_public_key?: string;
+  allow_remote_access?: boolean;
+  nonce: string;
+  signature: string;
+  boot_id: string;
+  kind?: string;
+  display_name?: string;
+  hostname?: string;
+  capabilities?: string[];
+  endpoints?: string[];
+  extra?: Record<string, unknown>;
+}
+
+export interface MeshRegisterResponse {
+  node_id?: string;
+  control_plane: {
+    websocket_url: string;
+    token: string;
+    expires_at: string;
+  };
+  ice_servers: Array<{ urls: string[]; username?: string; credential?: string }>;
+  relay_urls: string[];
+  relay_services: Array<{ id: string; kind?: string; url?: string; region?: string; multiaddrs?: string[] }>;
+  config_version: number;
+}
+
+export interface MeshReadyRequest {
+  terminal_id: string;
+  boot_id: string;
+  derp_public_key?: string;
+}
+
+export interface MeshEndpointsRequest {
+  terminal_id: string;
+  boot_id: string;
+  endpoints: string[];
+  derp_public_key?: string;
+}
+
+export interface MeshGrantedPolicySummary {
+  domain: string;
+  action: string;
+  effect: PolicyEffect;
+  source: PolicySource;
+  conditions?: Record<string, unknown>;
+  expires_at?: string;
+}
+
+export interface MeshDevice {
+  node_id?: string;
+  terminal_id: string;
+  device_net_id: string;
+  public_key?: string;
+  derp_public_key?: string;
+  owner_user_id?: string;
+  is_owned: boolean;
+  kind: string;
+  display_name?: string;
+  hostname?: string;
+  capabilities?: string[];
+  online: boolean;
+  presence: string;
+  allow_remote_access: boolean;
+  revocation_epoch: number;
+  granted_policies?: MeshGrantedPolicySummary[];
+  endpoints?: string[];
 }
 
 // ---------------------------------------------------------------------------
@@ -386,6 +540,7 @@ export interface PolicyTicketClaims {
   node_id: string;
   owner_id: string;
   is_owner: boolean;
+  revocation_epoch?: number;
   session_id?: string;
   allow?: string[];
   deny?: string[];

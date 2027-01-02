@@ -15,22 +15,35 @@ export {
 } from './capabilities.js';
 
 export {
+  PathJail,
   canonicalizeRootList,
+  createPathJail,
   isCanonicalPathWithinRoots,
   isPathWithinAllowedRoots,
   resolveCanonicalPath,
   resolveCanonicalRootStrict,
+  resolveVerifiedPathWithinRoots,
 } from './path-jail.js';
 
-export { parseSafeRequestUrl, type SafeRequestUrlResult } from './url.js';
+export {
+  buildNormalizedUpstreamUrl,
+  parseSafeRequestUrl,
+  type SafeRequestUrlResult,
+} from './url.js';
 
 export {
+  DEFAULT_SENSITIVE_SINGLE_VALUE_HEADERS,
   DEFAULT_STRIP_INBOUND_HEADERS,
   DEFAULT_STRIP_OUTBOUND_HEADERS,
   firstHeader,
+  getAllHeaderValues,
   scrubInboundHeaders,
   scrubOutboundHeaders,
+  strictSingleHeader,
+  validateInboundContentEncoding,
+  validateSensitiveHeaders,
   type HeaderMap,
+  type HeaderValidationResult,
 } from './headers.js';
 
 export {
@@ -40,6 +53,7 @@ export {
   createBoundedDecompressStream,
   createByteLimitTransform,
   decompressBounded,
+  decompressUpstreamStream,
   type BoundedDecompressOptions,
 } from './decompress.js';
 
@@ -49,6 +63,7 @@ export {
   type PepHttpRequest,
   type PepHttpRule,
   type PepPipelineOptions,
+  type PepPreparedForward,
   type PepVerdict,
   type PepWsUpgradeContext,
   type PepWsUpgradeRequest,

@@ -4,10 +4,14 @@
  * Fail-closed rejection of:
  *   - non-leading-slash paths
  *   - protocol-relative URLs (`//host/...` or decoded `//`)
- *   - URL fragments (`#...`)
+ *   - URL fragments (`#...` or percent-encoded `%23`)
  *   - malformed percent-encodings
  *   - NUL bytes, backslashes, and ASCII control characters
  *   - `.` and `..` dot segments (raw or percent-decoded)
+ *
+ * Interior duplicate slashes (e.g., `/api//v1///items`) and percent-encoded
+ * unreserved characters (e.g., `/api/%61dmin`) are collapsed/decoded so the
+ * returned `pathname` and `normalizedPath` match what upstream servers route.
  */
 
 export type SafeRequestUrlResult =
@@ -24,6 +28,10 @@ export type SafeRequestUrlResult =
 
 const CONTROL_CHAR_RE = /[\x00-\x1f\x7f]/;
 
+/**
+ * Validates and canonicalizes an inbound HTTP/WS request path.
+ * Always use `result.normalizedPath` (never raw `req.url`) when forwarding upstream.
+ */
 export function parseSafeRequestUrl(rawPath: string): SafeRequestUrlResult {
   if (typeof rawPath !== 'string' || !rawPath || !rawPath.startsWith('/')) {
     return { ok: false, reason: 'Request path must start with "/"' };
@@ -71,18 +79,57 @@ export function parseSafeRequestUrl(rawPath: string): SafeRequestUrlResult {
     return { ok: false, reason: 'Dot path segments "." and ".." are forbidden in decoded URL path' };
   }
 
+  // Collapse interior duplicate slashes (e.g. /api//v1///items -> /api/v1/items).
+  const collapsedPathname = decodedPathname.replace(/\/{2,}/g, '/');
+
   try {
-    const parsed = new URL(`${rawPathname}${rawSearch}`, 'http://gatekeeper.local');
+    const parsed = new URL(`${collapsedPathname}${rawSearch}`, 'http://gatekeeper.local');
     if (parsed.origin !== 'http://gatekeeper.local' || parsed.hash) {
       return { ok: false, reason: 'Normalized URL escaped local origin or contained fragment' };
     }
+    const normalizedPathname = parsed.pathname.replace(/\/{2,}/g, '/');
     return {
       ok: true,
-      pathname: parsed.pathname,
+      pathname: normalizedPathname,
       searchParams: parsed.searchParams,
-      normalizedPath: `${parsed.pathname}${parsed.search}`,
+      normalizedPath: `${normalizedPathname}${parsed.search}`,
     };
   } catch {
     return { ok: false, reason: 'Invalid URL' };
   }
+}
+
+/**
+ * Resolves a validated request path against an upstream base URL, guaranteeing
+ * that the forwarded request uses ONLY the canonical normalized path (never raw `req.url`)
+ * and cannot escape the upstream base origin.
+ */
+export function buildNormalizedUpstreamUrl(
+  upstreamBaseUrl: string,
+  rawPath: string,
+): { readonly ok: true; readonly url: URL; readonly normalizedPath: string } | { readonly ok: false; readonly reason: string } {
+  const parsed = parseSafeRequestUrl(rawPath);
+  if (!parsed.ok) {
+    return parsed;
+  }
+
+  let base: URL;
+  try {
+    base = new URL(upstreamBaseUrl);
+  } catch {
+    return { ok: false, reason: 'Invalid upstream base URL' };
+  }
+
+  const basePath = base.pathname.replace(/\/+$/, '');
+  const combinedPath = `${basePath}${parsed.normalizedPath}`.replace(/\/{2,}/g, '/');
+  const target = new URL(combinedPath, base.origin);
+  if (target.origin !== base.origin || target.hash) {
+    return { ok: false, reason: 'Resolved upstream URL escaped upstream origin' };
+  }
+
+  return {
+    ok: true,
+    url: target,
+    normalizedPath: parsed.normalizedPath,
+  };
 }

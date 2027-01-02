@@ -5,6 +5,7 @@ import type {
   CapabilityDefinition,
   ConnectionRecordView,
   ConsoleModuleNav,
+  DeviceAuthApproveResponse,
   DomainCapabilities,
   HostView,
   InstanceDesiredState,
@@ -21,6 +22,7 @@ import type {
   PolicyRuleView,
   PolicySource,
   PolicySubjectType,
+  PreAuthKeyView,
   RelayAuthConfig,
   RelayKind,
   RelayView,
@@ -30,6 +32,7 @@ import type {
 } from './types';
 
 const TOKEN_STORAGE_KEY = 'fusion_console_token';
+const REFRESH_TOKEN_STORAGE_KEY = 'fusion_console_refresh_token';
 
 export class ApiError extends Error {
   status: number;
@@ -57,6 +60,26 @@ export function setStoredToken(token: string | null): void {
       window.localStorage.setItem(TOKEN_STORAGE_KEY, token);
     } else {
       window.localStorage.removeItem(TOKEN_STORAGE_KEY);
+    }
+  } catch {
+    // Ignore storage quota or private browsing errors.
+  }
+}
+
+export function getStoredRefreshToken(): string | null {
+  try {
+    return window.localStorage.getItem(REFRESH_TOKEN_STORAGE_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export function setStoredRefreshToken(token: string | null): void {
+  try {
+    if (token) {
+      window.localStorage.setItem(REFRESH_TOKEN_STORAGE_KEY, token);
+    } else {
+      window.localStorage.removeItem(REFRESH_TOKEN_STORAGE_KEY);
     }
   } catch {
     // Ignore storage quota or private browsing errors.
@@ -172,6 +195,46 @@ export const api = {
     });
   },
 
+  logout(input?: { refresh_token?: string; all?: boolean }): Promise<{ ok: boolean }> {
+    return request<{ ok: boolean }>('/v1/auth/logout', {
+      method: 'POST',
+      body: input ?? {},
+    });
+  },
+
+  approveDeviceAuth(input: {
+    user_code: string;
+    approve: boolean;
+  }): Promise<DeviceAuthApproveResponse> {
+    return request<DeviceAuthApproveResponse>('/v1/auth/device/approve', {
+      method: 'POST',
+      body: input,
+    });
+  },
+
+  async listPreAuthKeys(userId?: string): Promise<PreAuthKeyView[]> {
+    const qs = buildQuery({ user_id: userId });
+    const res = await request<{ keys: PreAuthKeyView[] }>(`/v1/auth/keys${qs}`);
+    return res.keys ?? [];
+  },
+
+  createPreAuthKey(input: {
+    label?: string;
+    reusable?: boolean;
+    expires_in_seconds?: number;
+  }): Promise<PreAuthKeyView> {
+    return request<PreAuthKeyView>('/v1/auth/keys', {
+      method: 'POST',
+      body: input,
+    });
+  },
+
+  revokePreAuthKey(id: string): Promise<{ ok: boolean }> {
+    return request<{ ok: boolean }>(`/v1/auth/keys/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    });
+  },
+
   // 2. Users
   async listUsers(filter?: {
     status?: string;
@@ -243,11 +306,24 @@ export const api = {
 
   updateNode(
     id: string,
-    input: { displayName?: string; capabilities?: string[]; extra?: Record<string, unknown> },
+    input: {
+      displayName?: string;
+      capabilities?: string[];
+      allowRemoteAccess?: boolean;
+      derpPublicKey?: string;
+      extra?: Record<string, unknown>;
+    },
   ): Promise<NodeView> {
     return request<NodeView>(`/v1/nodes/${encodeURIComponent(id)}`, {
       method: 'PATCH',
       body: input,
+    });
+  },
+
+  setNodeRemoteAccess(id: string, allowRemoteAccess: boolean): Promise<NodeView> {
+    return request<NodeView>(`/v1/nodes/${encodeURIComponent(id)}/access`, {
+      method: 'PUT',
+      body: { allow_remote_access: allowRemoteAccess },
     });
   },
 

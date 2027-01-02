@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   Alert,
   Box,
@@ -23,9 +23,13 @@ import { getErrorMessage } from '../utils/format';
 export function LoginPage() {
   const { t } = useTranslation();
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const { applyAuthResponse } = useAuth();
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const rawNext = searchParams.get('next') ?? '';
+  const safeNext = rawNext.startsWith('/') && !rawNext.startsWith('//') ? rawNext : '/nodes';
 
   const form = useForm({
     initialValues: {
@@ -47,7 +51,7 @@ export function LoginPage() {
         password: values.password,
       });
       applyAuthResponse(resp);
-      navigate('/nodes', { replace: true });
+      navigate(safeNext, { replace: true });
     } catch (err) {
       setError(getErrorMessage(err));
     } finally {

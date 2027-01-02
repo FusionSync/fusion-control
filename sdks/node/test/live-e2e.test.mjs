@@ -307,6 +307,43 @@ test(
       const mods = await client.listConsoleModules();
       assert.deepEqual(mods, []);
 
+      // 8. Auth suite: refresh rotation, device authorization, pre-auth keys, delegated pairing, remote access toggle
+      assert.ok(relogin.refresh_token);
+      const rotated = await client.auth.refresh(relogin.refresh_token);
+      assert.ok(rotated.access_token);
+      assert.ok(rotated.refresh_token && rotated.refresh_token !== relogin.refresh_token);
+      assert.equal((await client.auth.logout({ refresh_token: rotated.refresh_token })).ok, true);
+
+      const devAuth = await client.auth.startDeviceAuth({ client_name: 'node-sdk-e2e' });
+      assert.equal(devAuth.user_code.includes('-'), true);
+      const approved = await client.auth.approveDeviceAuth({ user_code: devAuth.user_code, approve: true });
+      assert.equal(approved.status, 'approved');
+      const devTokens = await client.auth.pollDeviceAuth(devAuth.device_code);
+      assert.ok(devTokens.access_token && devTokens.refresh_token);
+
+      const preKey = await client.auth.createPreAuthKey({ label: 'sdk-e2e', reusable: false });
+      assert.ok(preKey.key);
+      const listedKeys = await client.auth.listPreAuthKeys();
+      assert.equal(listedKeys.some((k) => k.id === preKey.id), true);
+      const preSession = await client.auth.exchangePreAuthKey({ preauth_key: preKey.key, device_name: 'ci-node' });
+      assert.ok(preSession.access_token);
+      assert.equal((await client.auth.revokePreAuthKey(preKey.id)).ok, true);
+
+      const delegatedPair = await client.nodes.startPairing({ externalId: 'oidc-node-99' });
+      const delegatedComplete = await client.nodes.completePairing({ code: delegatedPair.code });
+      assert.equal(delegatedComplete.userId, extUser.id);
+
+      const disabledNode = await client.nodes.setRemoteAccess(nodeId, false);
+      assert.equal(disabledNode.allowRemoteAccess, false);
+      const meshDevs = await client.nodes.listMeshDevices();
+      assert.equal(meshDevs.find((d) => d.node_id === nodeId)?.allow_remote_access, false);
+      await assert.rejects(
+        () => client.policies.issueTicket({ nodeId, domain: 'node_plugin' }),
+        (err) => isFusionApiError(err) && err.status === 403 && err.code === 'remote_access_disabled',
+      );
+      const reenabledNode = await client.nodes.setRemoteAccess(nodeId, true);
+      assert.equal(reenabledNode.allowRemoteAccess, true);
+
       // Archive node (soft-retire)
       assert.equal((await client.nodes.archive(nodeId)).status, 'archived');
     } finally {

@@ -45,14 +45,36 @@ type RedisConfig struct {
 	KeyPrefix string
 }
 
-// AuthConfig configures standalone JWT signing, optional static API keys, and relay encryption.
+// ExternalAuthConfig configures third-party token exchange (POST /v1/auth/exchange).
+type ExternalAuthConfig struct {
+	Mode               string        // FUSION_EXTERNAL_AUTH_MODE: "disabled" (default) | "jwks" | "introspect"
+	Provider           string        // FUSION_EXTERNAL_PROVIDER (default "external")
+	JWKSURL            string        // FUSION_EXTERNAL_JWKS_URL
+	JWKSCacheTTL       time.Duration // FUSION_EXTERNAL_JWKS_CACHE_TTL (default 5m)
+	Issuer             string        // FUSION_EXTERNAL_ISSUER
+	Audience           string        // FUSION_EXTERNAL_AUDIENCE
+	ClaimSub           string        // FUSION_EXTERNAL_CLAIM_SUB (default "sub")
+	ClaimUsername      string        // FUSION_EXTERNAL_CLAIM_USERNAME (default "preferred_username")
+	ClaimName          string        // FUSION_EXTERNAL_CLAIM_NAME (default "name")
+	ClaimEmail         string        // FUSION_EXTERNAL_CLAIM_EMAIL (default "email")
+	ClaimRole          string        // FUSION_EXTERNAL_CLAIM_ROLE (default "role")
+	IntrospectURL      string        // FUSION_EXTERNAL_INTROSPECT_URL
+	IntrospectAuth     string        // FUSION_EXTERNAL_INTROSPECT_AUTH_HEADER
+	IntrospectAuthFile string        // FUSION_EXTERNAL_INTROSPECT_AUTH_HEADER_FILE
+	HTTPTimeout        time.Duration // default 10s
+}
+
+// AuthConfig configures standalone JWT signing, refresh tokens, external auth exchange,
+// optional static API keys, and relay encryption.
 type AuthConfig struct {
 	JWTSecretFile      string
 	JWTSecret          string
-	TokenTTL           time.Duration // default 24h
+	TokenTTL           time.Duration // FUSION_ACCESS_TOKEN_TTL (default 2h)
+	RefreshTokenTTL    time.Duration // FUSION_REFRESH_TOKEN_TTL (default 336h)
 	RelayCipherKeyFile string
 	RelayCipherKey     string
 	APIKeysFile        string
+	External           ExternalAuthConfig
 }
 
 // RelaySeedConfig optionally seeds relay_endpoints on startup from env vars.

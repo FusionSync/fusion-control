@@ -74,11 +74,49 @@ class User(FusionModel):
 
 
 class AuthTokenResponse(FusionModel):
-    """Response from POST /v1/auth/setup and POST /v1/auth/login."""
+    """Response from /v1/auth/setup, /v1/auth/login, /v1/auth/refresh, /v1/auth/device/poll, /v1/auth/preauth, /v1/auth/exchange."""
 
+    access_token: str | None = None
     token: str
+    refresh_token: str | None = None
+    expires_in: int | None = None
+    token_type: str | None = None
     expires_at: datetime = Field(alias="expiresAt")
     user: User
+
+
+class DeviceAuthStartResponse(FusionModel):
+    """Response from POST /v1/auth/device/start (RFC 8628)."""
+
+    device_code: str
+    user_code: str
+    verification_uri: str
+    verification_uri_complete: str
+    expires_in: int
+    interval: int
+
+
+class DeviceAuthApproveResponse(FusionModel):
+    """Response from POST /v1/auth/device/approve."""
+
+    ok: bool
+    status: str
+    user_code: str
+
+
+class PreAuthKey(FusionModel):
+    """Persistent device pre-auth key returned by /v1/auth/keys."""
+
+    id: str
+    user_id: str
+    label: str = ""
+    prefix: str
+    reusable: bool = False
+    expires_at: datetime | None = None
+    used_count: int = 0
+    revoked_at: datetime | None = None
+    created_at: datetime
+    key: str | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -94,13 +132,18 @@ class PairingCode(FusionModel):
 
 
 class PairExchangeResponse(FusionModel):
-    """Signed node JWT bundle returned by POST /v1/pair/exchange."""
+    """Signed node JWT bundle returned by POST /v1/pair/exchange or /v1/pair/complete."""
 
+    access_token: str | None = None
     token: str
+    refresh_token: str | None = None
+    expires_in: int | None = None
+    token_type: str | None = None
     tenant_id: str = Field(alias="tenantId")
     user_id: str = Field(alias="userId")
     subject: str = ""
     expires_at: datetime = Field(alias="expiresAt")
+    user: User | None = None
 
 
 class Node(FusionModel):
@@ -109,10 +152,13 @@ class Node(FusionModel):
     id: str
     device_net_id: str = Field(alias="deviceNetId")
     public_key: str = Field(alias="publicKey")
+    derp_public_key: str | None = Field(default=None, alias="derpPublicKey")
     owner_id: str = Field(alias="ownerId")
     display_name: str = Field(default="", alias="displayName")
     capabilities: list[str] = Field(default_factory=list)
     status: NodeStatus
+    allow_remote_access: bool = Field(default=True, alias="allowRemoteAccess")
+    revocation_epoch: int = Field(default=1, alias="revocationEpoch")
     presence: str = ""
     boot_id: str | None = Field(default=None, alias="bootId")
     endpoints: list[str] = Field(default_factory=list)
@@ -130,6 +176,44 @@ class Node(FusionModel):
     @classmethod
     def _coerce_extra(cls, value: Any) -> dict[str, Any]:
         return {} if value is None else value
+
+
+class MeshGrantedPolicySummary(FusionModel):
+    """Active policy grant summary attached to a peer device listing."""
+
+    domain: str
+    action: str
+    effect: PolicyEffect
+    source: PolicySource
+    conditions: dict[str, Any] = Field(default_factory=dict)
+    expires_at: datetime | None = None
+
+
+class MeshDevice(FusionModel):
+    """Visible peer device returned by GET /v1/mesh/devicenet/devices."""
+
+    node_id: str | None = None
+    terminal_id: str
+    device_net_id: str
+    public_key: str | None = None
+    derp_public_key: str | None = None
+    owner_user_id: str | None = None
+    is_owned: bool = False
+    kind: str = ""
+    display_name: str = ""
+    hostname: str = ""
+    capabilities: list[str] = Field(default_factory=list)
+    online: bool = False
+    presence: str = ""
+    allow_remote_access: bool = True
+    revocation_epoch: int = 1
+    granted_policies: list[MeshGrantedPolicySummary] = Field(default_factory=list)
+    endpoints: list[str] = Field(default_factory=list)
+
+    @field_validator("capabilities", "endpoints", "granted_policies", mode="before")
+    @classmethod
+    def _coerce_mesh_lists(cls, value: Any) -> list[Any]:
+        return [] if value is None else value
 
 
 # ---------------------------------------------------------------------------
@@ -290,6 +374,7 @@ class PolicyTicketClaims(FusionModel):
     node_id: str
     owner_id: str
     is_owner: bool
+    revocation_epoch: int | None = None
     session_id: str | None = None
     allow: list[str] = Field(default_factory=list)
     deny: list[str] = Field(default_factory=list)

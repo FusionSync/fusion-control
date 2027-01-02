@@ -1,5 +1,12 @@
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
-import { api, getStoredToken, setStoredToken, setUnauthorizedHandler } from './api';
+import {
+  api,
+  getStoredRefreshToken,
+  getStoredToken,
+  setStoredRefreshToken,
+  setStoredToken,
+  setUnauthorizedHandler,
+} from './api';
 import type { AuthTokenResponse, UserView } from './types';
 
 interface AuthContextValue {
@@ -20,7 +27,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<UserView | null>(null);
 
   const signOut = useCallback(() => {
+    const refresh = getStoredRefreshToken();
+    if (refresh) {
+      void api.logout({ refresh_token: refresh }).catch(() => undefined);
+    }
     setStoredToken(null);
+    setStoredRefreshToken(null);
     setUser(null);
   }, []);
 
@@ -61,7 +73,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [refreshSession, signOut]);
 
   const applyAuthResponse = useCallback((resp: AuthTokenResponse) => {
-    setStoredToken(resp.token);
+    setStoredToken(resp.access_token || resp.token);
+    if (resp.refresh_token) {
+      setStoredRefreshToken(resp.refresh_token);
+    }
     setInitialized(true);
     setUser(resp.user);
   }, []);

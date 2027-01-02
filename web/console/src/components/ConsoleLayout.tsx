@@ -20,6 +20,7 @@ import {
   Cpu,
   GitBranch,
   HardDrive,
+  KeyRound,
   LogOut,
   Network,
   Puzzle,
@@ -66,12 +67,14 @@ const ADMIN_GROUPS: NavGroup[] = [
     children: [
       { labelKey: 'nav.policyRules', path: '/access/policies', icon: ShieldCheck },
       { labelKey: 'nav.capabilities', path: '/access/capabilities', icon: BookOpen },
+      { labelKey: 'nav.authKeys', path: '/auth-keys', icon: KeyRound },
     ],
   },
 ];
 
 const MEMBER_NAV: NavChild[] = [
   { labelKey: 'nav.myNodes', path: '/nodes', icon: Server },
+  { labelKey: 'nav.authKeys', path: '/auth-keys', icon: KeyRound },
   { labelKey: 'nav.account', path: '/account', icon: UserIcon },
 ];
 

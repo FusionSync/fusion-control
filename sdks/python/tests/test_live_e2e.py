@@ -379,6 +379,41 @@ def test_live_sync_full_lifecycle_and_i18n(live_control_url: str) -> None:
         # 7. Console modules endpoint
         assert client.list_console_modules() == []
 
+        # 8. Auth suite: refresh rotation, device grant, pre-auth keys, delegated pairing, remote access
+        assert relogin.refresh_token
+        rotated = client.auth.refresh(relogin.refresh_token)
+        assert rotated.access_token and rotated.refresh_token
+        assert rotated.refresh_token != relogin.refresh_token
+        assert client.auth.logout(refresh_token=rotated.refresh_token).ok is True
+
+        dev_start = client.auth.start_device_auth(client_name="python-sdk-e2e")
+        assert "-" in dev_start.user_code
+        approved = client.auth.approve_device_auth(dev_start.user_code, approve=True)
+        assert approved.status == "approved"
+        dev_tokens = client.auth.poll_device_auth(dev_start.device_code)
+        assert dev_tokens.access_token and dev_tokens.refresh_token
+
+        pre_key = client.auth.create_preauth_key(label="py-e2e", reusable=False)
+        assert pre_key.key
+        assert any(k.id == pre_key.id for k in client.auth.list_preauth_keys())
+        pre_session = client.auth.exchange_preauth_key(pre_key.key, device_name="py-runner")
+        assert pre_session.access_token
+        assert client.auth.revoke_preauth_key(pre_key.id).ok is True
+
+        delegated_pair = client.nodes.start_pairing(external_id=ext_user.auth_subject)
+        delegated_done = client.nodes.complete_pairing(delegated_pair.code)
+        assert delegated_done.user_id == ext_user.id
+
+        disabled_node = client.nodes.set_remote_access(node_id, False)
+        assert disabled_node.allow_remote_access is False
+        mesh_devs = client.nodes.list_mesh_devices()
+        matched_dev = next(d for d in mesh_devs if d.node_id == node_id)
+        assert matched_dev.allow_remote_access is False
+        with pytest.raises(PermissionDeniedError) as disabled_err:
+            client.policies.issue_ticket(node_id, domain="ci_pipeline")
+        assert disabled_err.value.code == "remote_access_disabled"
+        assert client.nodes.set_remote_access(node_id, True).allow_remote_access is True
+
         # Archive node at the end (soft-retire, never hard-deleted)
         archived = client.nodes.archive(node_id)
         assert archived.status == "archived"

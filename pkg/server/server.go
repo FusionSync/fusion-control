@@ -131,14 +131,33 @@ func New(ctx context.Context, cfg Config, opts ...Option) (*Server, error) {
 		pairingStore = redisMgr
 	}
 
-	// 3. Auth & Users service (bcrypt + golang-jwt/jwt/v5).
+	// 3. Auth & Users service (bcrypt + golang-jwt/jwt/v5 + refresh/device/preauth/external exchange).
 	jwtSecret := loadSecretBytes(icfg.Auth.JWTSecretFile, icfg.Auth.JWTSecret)
+	introspectAuth := string(loadSecretBytes(icfg.Auth.External.IntrospectAuthFile, icfg.Auth.External.IntrospectAuth))
 	authSvc, err := auth.NewService(auth.Config{
-		DB:        db.GORM,
-		JWTSecret: jwtSecret,
-		TokenTTL:  icfg.Auth.TokenTTL,
-		Pairing:   pairingStore,
-		Clock:     clk,
+		DB:              db.GORM,
+		JWTSecret:       jwtSecret,
+		TokenTTL:        icfg.Auth.TokenTTL,
+		RefreshTokenTTL: icfg.Auth.RefreshTokenTTL,
+		PublicBaseURL:   icfg.PublicBaseURL,
+		Pairing:         pairingStore,
+		Clock:           clk,
+		External: auth.ExternalConfig{
+			Mode:           icfg.Auth.External.Mode,
+			Provider:       icfg.Auth.External.Provider,
+			JWKSURL:        icfg.Auth.External.JWKSURL,
+			JWKSCacheTTL:   icfg.Auth.External.JWKSCacheTTL,
+			Issuer:         icfg.Auth.External.Issuer,
+			Audience:       icfg.Auth.External.Audience,
+			ClaimSub:       icfg.Auth.External.ClaimSub,
+			ClaimUsername:  icfg.Auth.External.ClaimUsername,
+			ClaimName:      icfg.Auth.External.ClaimName,
+			ClaimEmail:     icfg.Auth.External.ClaimEmail,
+			ClaimRole:      icfg.Auth.External.ClaimRole,
+			IntrospectURL:  icfg.Auth.External.IntrospectURL,
+			IntrospectAuth: introspectAuth,
+			HTTPTimeout:    icfg.Auth.External.HTTPTimeout,
+		},
 	})
 	if err != nil {
 		cleanupStores(db, redisMgr)
@@ -178,7 +197,7 @@ func New(ctx context.Context, cfg Config, opts ...Option) (*Server, error) {
 	policyEngine := policy.NewEngine(db.GORM, policy.NewRegistry(), ticketSigner, clk)
 	i18nCatalog := ctli18n.NewCatalog()
 
-	// 6. gorilla/websocket Signaling Hub.
+	// 6. gorilla/websocket Signaling Hub (with optional Redis Pub/Sub cross-replica fan-out).
 	wsURL := strings.Replace(icfg.PublicBaseURL, "https://", "wss://", 1)
 	wsURL = strings.Replace(wsURL, "http://", "ws://", 1)
 	wsURL = strings.TrimRight(wsURL, "/") + "/v1/signal/ws"
@@ -186,6 +205,13 @@ func New(ctx context.Context, cfg Config, opts ...Option) (*Server, error) {
 	if err != nil {
 		cleanupStores(db, redisMgr)
 		return nil, fmt.Errorf("server: init signal hub: %w", err)
+	}
+	if redisMgr != nil {
+		if err := sigHub.AttachRedis(ctx, redisMgr.Client(), icfg.Redis.KeyPrefix); err != nil {
+			sigHub.Close()
+			cleanupStores(db, redisMgr)
+			return nil, fmt.Errorf("server: attach signal hub redis: %w", err)
+		}
 	}
 
 	// 7. Core L1 Mesh module registers its own "mesh" capability catalog & DomainHandler.
@@ -505,6 +531,9 @@ func (s *Server) Close() error {
 	s.modMu.Unlock()
 
 	var firstErr error
+	if s.sigHub != nil {
+		s.sigHub.Close()
+	}
 	if s.redisMgr != nil {
 		if err := s.redisMgr.Close(); err != nil && firstErr == nil {
 			firstErr = err

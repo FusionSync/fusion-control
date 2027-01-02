@@ -101,6 +101,16 @@ func DecodeFlexibleBytes(raw string) ([]byte, error) {
 	return []byte(raw), nil
 }
 
+// NormalizeDERPPublicKey parses a Curve25519 DERP public key ("nodekey:<64-hex>",
+// "<64-hex>", or 32-byte base64) and returns canonical lowercase 64-character hex.
+func NormalizeDERPPublicKey(raw string) (string, error) {
+	norm, _, ok := normalizeDERPNodePublic(raw)
+	if !ok {
+		return "", fmt.Errorf("invalid DERP Curve25519 public key %q (expected 64-char hex or nodekey:<64-hex>)", raw)
+	}
+	return norm, nil
+}
+
 // normalizeDERPNodePublic parses a Tailscale derper NodePublic string
 // ("nodekey:<64-hex>", "<64-hex>", or base64 32-byte key) into canonical lowercase
 // 64-char hex and 32 raw bytes.

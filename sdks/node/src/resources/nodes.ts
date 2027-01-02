@@ -2,7 +2,13 @@ import type { RequestExecutor } from '../client.js';
 import type {
   ExchangePairingRequest,
   ListNodesFilter,
+  MeshDevice,
+  MeshEndpointsRequest,
+  MeshReadyRequest,
+  MeshRegisterRequest,
+  MeshRegisterResponse,
   Node,
+  OkResponse,
   PairExchangeResponse,
   PairingCode,
   RequestOptions,
@@ -41,6 +47,19 @@ export class NodesResource {
     });
   }
 
+  /** PUT /v1/nodes/:id/access — toggle persisted allow_remote_access flag. */
+  setRemoteAccess(
+    id: string,
+    allowRemoteAccess: boolean,
+    options?: RequestOptions,
+  ): Promise<Node> {
+    return this.client.request<Node>(`/v1/nodes/${encodeURIComponent(id)}/access`, {
+      method: 'PUT',
+      body: { allow_remote_access: allowRemoteAccess },
+      options,
+    });
+  }
+
   /** POST /v1/nodes/:id/archive */
   archive(id: string, options?: RequestOptions): Promise<Node> {
     return this.client.request<Node>(`/v1/nodes/${encodeURIComponent(id)}/archive`, {
@@ -49,7 +68,7 @@ export class NodesResource {
     });
   }
 
-  /** POST /v1/pair/start */
+  /** POST /v1/pair/start (supports admin-delegated userId / externalId) */
   startPairing(input?: StartPairingRequest, options?: RequestOptions): Promise<PairingCode> {
     return this.client.request<PairingCode>('/v1/pair/start', {
       method: 'POST',
@@ -69,5 +88,68 @@ export class NodesResource {
       auth: false,
       options,
     });
+  }
+
+  /** POST /v1/pair/complete */
+  completePairing(
+    input: ExchangePairingRequest,
+    options?: RequestOptions,
+  ): Promise<PairExchangeResponse> {
+    return this.client.request<PairExchangeResponse>('/v1/pair/complete', {
+      method: 'POST',
+      body: input,
+      auth: false,
+      options,
+    });
+  }
+
+  /** POST /v1/mesh/devicenet/challenge */
+  meshChallenge(options?: RequestOptions): Promise<{ nonce: string; expires_at: string }> {
+    return this.client.request<{ nonce: string; expires_at: string }>(
+      '/v1/mesh/devicenet/challenge',
+      {
+        method: 'POST',
+        body: {},
+        options,
+      },
+    );
+  }
+
+  /** POST /v1/mesh/devicenet/register (supports derp_public_key and allow_remote_access) */
+  meshRegister(
+    input: MeshRegisterRequest,
+    options?: RequestOptions,
+  ): Promise<MeshRegisterResponse> {
+    return this.client.request<MeshRegisterResponse>('/v1/mesh/devicenet/register', {
+      method: 'POST',
+      body: input,
+      options,
+    });
+  }
+
+  /** POST /v1/mesh/devicenet/ready (heartbeat, supports optional derp_public_key) */
+  meshReady(input: MeshReadyRequest, options?: RequestOptions): Promise<OkResponse> {
+    return this.client.request<OkResponse>('/v1/mesh/devicenet/ready', {
+      method: 'POST',
+      body: input,
+      options,
+    });
+  }
+
+  /** POST /v1/mesh/devicenet/endpoints (supports optional derp_public_key) */
+  meshUpdateEndpoints(input: MeshEndpointsRequest, options?: RequestOptions): Promise<OkResponse> {
+    return this.client.request<OkResponse>('/v1/mesh/devicenet/endpoints', {
+      method: 'POST',
+      body: input,
+      options,
+    });
+  }
+
+  /** GET /v1/mesh/devicenet/devices (own + trusted peer devices with metadata) */
+  async listMeshDevices(options?: RequestOptions): Promise<MeshDevice[]> {
+    const res = await this.client.request<{ devices?: MeshDevice[] }>('/v1/mesh/devicenet/devices', {
+      options,
+    });
+    return res.devices ?? [];
   }
 }

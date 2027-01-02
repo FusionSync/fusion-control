@@ -107,12 +107,15 @@ const (
 // marked status='archived' and NEVER hard-deleted.
 type Node struct {
 	BaseModel
-	DeviceNetID  string         `gorm:"column:device_net_id;type:varchar(96);not null;uniqueIndex" json:"deviceNetId"`
-	PublicKey    []byte         `gorm:"column:public_key;type:bytea;not null" json:"-"`
-	OwnerID      uuid.UUID      `gorm:"column:owner_id;type:uuid;not null" json:"ownerId"`
-	DisplayName  string         `gorm:"column:display_name;type:varchar(128);not null;default:''" json:"displayName"`
-	Capabilities datatypes.JSON `gorm:"column:capabilities;type:jsonb;not null;default:'[]'" json:"capabilities"`
-	Status       string         `gorm:"column:status;type:varchar(16);not null;default:'active'" json:"status"`
+	DeviceNetID       string         `gorm:"column:device_net_id;type:varchar(96);not null;uniqueIndex" json:"deviceNetId"`
+	PublicKey         []byte         `gorm:"column:public_key;type:bytea;not null" json:"-"`
+	OwnerID           uuid.UUID      `gorm:"column:owner_id;type:uuid;not null" json:"ownerId"`
+	DisplayName       string         `gorm:"column:display_name;type:varchar(128);not null;default:''" json:"displayName"`
+	Capabilities      datatypes.JSON `gorm:"column:capabilities;type:jsonb;not null;default:'[]'" json:"capabilities"`
+	Status            string         `gorm:"column:status;type:varchar(16);not null;default:'active'" json:"status"`
+	AllowRemoteAccess bool           `gorm:"column:allow_remote_access;not null;default:true" json:"allowRemoteAccess"`
+	DERPPublicKey     *string        `gorm:"column:derp_public_key;type:text" json:"derpPublicKey,omitempty"`
+	RevocationEpoch   int64          `gorm:"column:revocation_epoch;not null;default:1" json:"revocationEpoch"`
 }
 
 func (Node) TableName() string { return "nodes" }
@@ -126,6 +129,9 @@ func (n *Node) BeforeCreate(tx *gorm.DB) error {
 	}
 	if n.Status == "" {
 		n.Status = NodeStatusActive
+	}
+	if n.RevocationEpoch <= 0 {
+		n.RevocationEpoch = 1
 	}
 	return nil
 }
@@ -268,6 +274,117 @@ func (r *PolicyRule) BeforeCreate(tx *gorm.DB) error {
 	}
 	if len(r.Conditions) == 0 {
 		r.Conditions = datatypes.JSON([]byte("{}"))
+	}
+	return nil
+}
+
+// -----------------------------------------------------------------------------
+// 6. auth_refresh_tokens
+// -----------------------------------------------------------------------------
+
+// AuthRefreshToken stores a SHA-256 hashed rotating refresh token bound to a user and family.
+type AuthRefreshToken struct {
+	ID         uuid.UUID  `gorm:"column:id;type:uuid;primaryKey" json:"id"`
+	UserID     uuid.UUID  `gorm:"column:user_id;type:uuid;not null" json:"user_id"`
+	TokenHash  string     `gorm:"column:token_hash;type:varchar(64);not null;uniqueIndex" json:"-"`
+	FamilyID   uuid.UUID  `gorm:"column:family_id;type:uuid;not null" json:"family_id"`
+	DeviceName string     `gorm:"column:device_name;type:varchar(128);not null;default:''" json:"device_name,omitempty"`
+	ExpiresAt  time.Time  `gorm:"column:expires_at;not null" json:"expires_at"`
+	RevokedAt  *time.Time `gorm:"column:revoked_at" json:"revoked_at,omitempty"`
+	ReplacedBy *uuid.UUID `gorm:"column:replaced_by;type:uuid" json:"replaced_by,omitempty"`
+	CreatedAt  time.Time  `gorm:"column:created_at;not null" json:"created_at"`
+}
+
+func (AuthRefreshToken) TableName() string { return "auth_refresh_tokens" }
+
+func (t *AuthRefreshToken) BeforeCreate(_ *gorm.DB) error {
+	if t.ID == uuid.Nil {
+		t.ID = NewUUIDv7()
+	}
+	if t.FamilyID == uuid.Nil {
+		t.FamilyID = NewUUIDv7()
+	}
+	if t.CreatedAt.IsZero() {
+		t.CreatedAt = time.Now().UTC()
+	}
+	return nil
+}
+
+// -----------------------------------------------------------------------------
+// 7. auth_device_codes (RFC 8628 Device Authorization Grant)
+// -----------------------------------------------------------------------------
+
+const (
+	DeviceCodeStatusPending  = "pending"
+	DeviceCodeStatusApproved = "approved"
+	DeviceCodeStatusDenied   = "denied"
+	DeviceCodeStatusConsumed = "consumed"
+)
+
+// AuthDeviceCode stores a short-lived RFC 8628 device authorization request.
+type AuthDeviceCode struct {
+	ID              uuid.UUID  `gorm:"column:id;type:uuid;primaryKey" json:"id"`
+	DeviceCodeHash  string     `gorm:"column:device_code_hash;type:varchar(64);not null;uniqueIndex" json:"-"`
+	UserCode        string     `gorm:"column:user_code;type:varchar(16);not null;uniqueIndex" json:"user_code"`
+	ClientName      string     `gorm:"column:client_name;type:varchar(128);not null;default:''" json:"client_name,omitempty"`
+	Scope           string     `gorm:"column:scope;type:varchar(255);not null;default:''" json:"scope,omitempty"`
+	Status          string     `gorm:"column:status;type:varchar(16);not null;default:'pending'" json:"status"`
+	ApprovedUserID  *uuid.UUID `gorm:"column:approved_user_id;type:uuid" json:"approved_user_id,omitempty"`
+	IntervalSeconds int        `gorm:"column:interval_seconds;not null;default:5" json:"interval"`
+	LastPolledAt    *time.Time `gorm:"column:last_polled_at" json:"last_polled_at,omitempty"`
+	ExpiresAt       time.Time  `gorm:"column:expires_at;not null" json:"expires_at"`
+	CreatedAt       time.Time  `gorm:"column:created_at;not null" json:"created_at"`
+	UpdatedAt       time.Time  `gorm:"column:updated_at;not null" json:"updated_at"`
+}
+
+func (AuthDeviceCode) TableName() string { return "auth_device_codes" }
+
+func (d *AuthDeviceCode) BeforeCreate(_ *gorm.DB) error {
+	if d.ID == uuid.Nil {
+		d.ID = NewUUIDv7()
+	}
+	now := time.Now().UTC()
+	if d.CreatedAt.IsZero() {
+		d.CreatedAt = now
+	}
+	if d.UpdatedAt.IsZero() {
+		d.UpdatedAt = now
+	}
+	if d.Status == "" {
+		d.Status = DeviceCodeStatusPending
+	}
+	if d.IntervalSeconds <= 0 {
+		d.IntervalSeconds = 5
+	}
+	return nil
+}
+
+// -----------------------------------------------------------------------------
+// 8. auth_preauth_keys (Device Pre-Auth Keys)
+// -----------------------------------------------------------------------------
+
+// AuthPreAuthKey stores a SHA-256 hashed headless/self-hosted pre-authentication key.
+type AuthPreAuthKey struct {
+	ID        uuid.UUID  `gorm:"column:id;type:uuid;primaryKey" json:"id"`
+	UserID    uuid.UUID  `gorm:"column:user_id;type:uuid;not null" json:"user_id"`
+	Label     string     `gorm:"column:label;type:varchar(128);not null;default:''" json:"label"`
+	Prefix    string     `gorm:"column:prefix;type:varchar(32);not null" json:"prefix"`
+	KeyHash   string     `gorm:"column:key_hash;type:varchar(64);not null;uniqueIndex" json:"-"`
+	Reusable  bool       `gorm:"column:reusable;not null;default:false" json:"reusable"`
+	ExpiresAt *time.Time `gorm:"column:expires_at" json:"expires_at,omitempty"`
+	UsedCount int        `gorm:"column:used_count;not null;default:0" json:"used_count"`
+	RevokedAt *time.Time `gorm:"column:revoked_at" json:"revoked_at,omitempty"`
+	CreatedAt time.Time  `gorm:"column:created_at;not null" json:"created_at"`
+}
+
+func (AuthPreAuthKey) TableName() string { return "auth_preauth_keys" }
+
+func (k *AuthPreAuthKey) BeforeCreate(_ *gorm.DB) error {
+	if k.ID == uuid.Nil {
+		k.ID = NewUUIDv7()
+	}
+	if k.CreatedAt.IsZero() {
+		k.CreatedAt = time.Now().UTC()
 	}
 	return nil
 }

@@ -2,16 +2,41 @@
  * Small pluggable HTTP/WS Policy Enforcement Point (PEP) pipeline.
  *
  * Applications register their own route rules; the pipeline guarantees:
- *   1. Strict URL normalization runs first (fail-closed on bad/traversal/protocol-relative URLs).
- *   2. Rules run in registration order; the first decisive verdict wins.
- *   3. Fail-closed default deny when no rule explicitly allows a request.
+ *   1. Strict multi-value sensitive HTTP header validation runs first (fail-closed 400).
+ *   2. Inbound compressed payloads (`Content-Encoding` != `identity`) are rejected with 415.
+ *   3. Strict URL normalization runs before any rule (fail-closed 403), and allowed verdicts
+ *      carry `normalizedPath` so upstream forwarding NEVER uses raw `req.url`.
+ *   4. Rules run in registration order; the first decisive verdict wins.
+ *   5. Fail-closed default deny when no rule explicitly allows a request.
  */
 
-import { scrubOutboundHeaders, type HeaderMap } from './headers.js';
+import {
+  scrubInboundHeaders,
+  scrubOutboundHeaders,
+  validateInboundContentEncoding,
+  validateSensitiveHeaders,
+  type HeaderMap,
+} from './headers.js';
 import { parseSafeRequestUrl } from './url.js';
 
 export type PepVerdict<TMeta = unknown> =
-  | { readonly allowed: true; readonly metadata?: TMeta }
+  | { readonly allowed: true; readonly normalizedPath?: string; readonly metadata?: TMeta }
+  | {
+      readonly allowed: false;
+      readonly status: number;
+      readonly code: string;
+      readonly message: string;
+    };
+
+export type PepPreparedForward<TMeta = unknown> =
+  | {
+      readonly allowed: true;
+      readonly method: string;
+      readonly pathname: string;
+      readonly normalizedPath: string;
+      readonly headers: Record<string, string | string[]>;
+      readonly metadata?: TMeta;
+    }
   | {
       readonly allowed: false;
       readonly status: number;
@@ -60,18 +85,24 @@ export type PepWsUpgradeRule<TCaller = unknown, TMeta = unknown> = (
 export interface PepPipelineOptions<TCaller = unknown, TMeta = unknown> {
   readonly httpRules?: readonly PepHttpRule<TCaller, TMeta>[];
   readonly wsRules?: readonly PepWsUpgradeRule<TCaller, TMeta>[];
+  readonly extraStripInboundHeaders?: readonly string[];
   readonly extraStripOutboundHeaders?: readonly string[];
+  readonly extraSensitiveHeaders?: readonly string[];
 }
 
 export class PepPipeline<TCaller = unknown, TMeta = unknown> {
   private readonly httpRules: PepHttpRule<TCaller, TMeta>[];
   private readonly wsRules: PepWsUpgradeRule<TCaller, TMeta>[];
+  private readonly extraStripInboundHeaders?: readonly string[];
   private readonly extraStripOutboundHeaders?: readonly string[];
+  private readonly extraSensitiveHeaders?: readonly string[];
 
   constructor(options: PepPipelineOptions<TCaller, TMeta> = {}) {
     this.httpRules = [...(options.httpRules ?? [])];
     this.wsRules = [...(options.wsRules ?? [])];
+    this.extraStripInboundHeaders = options.extraStripInboundHeaders;
     this.extraStripOutboundHeaders = options.extraStripOutboundHeaders;
+    this.extraSensitiveHeaders = options.extraSensitiveHeaders;
   }
 
   addHttpRule(rule: PepHttpRule<TCaller, TMeta>): this {
@@ -85,6 +116,26 @@ export class PepPipeline<TCaller = unknown, TMeta = unknown> {
   }
 
   evaluateHttp(req: PepHttpRequest<TCaller>): PepVerdict<TMeta> {
+    const headerCheck = validateSensitiveHeaders(req.headers, this.extraSensitiveHeaders);
+    if (!headerCheck.ok) {
+      return {
+        allowed: false,
+        status: headerCheck.status,
+        code: headerCheck.code,
+        message: headerCheck.message,
+      };
+    }
+
+    const encodingCheck = validateInboundContentEncoding(req.headers);
+    if (!encodingCheck.ok) {
+      return {
+        allowed: false,
+        status: encodingCheck.status,
+        code: encodingCheck.code,
+        message: encodingCheck.message,
+      };
+    }
+
     const parsed = parseSafeRequestUrl(req.rawPath);
     if (!parsed.ok) {
       return {
@@ -106,6 +157,13 @@ export class PepPipeline<TCaller = unknown, TMeta = unknown> {
     for (const rule of this.httpRules) {
       const verdict = rule(ctx);
       if (verdict !== undefined) {
+        if (verdict.allowed) {
+          return {
+            allowed: true,
+            normalizedPath: ctx.normalizedPath,
+            metadata: verdict.metadata,
+          };
+        }
         return verdict;
       }
     }
@@ -118,7 +176,46 @@ export class PepPipeline<TCaller = unknown, TMeta = unknown> {
     };
   }
 
+  /**
+   * Evaluates an HTTP request and returns sanitized upstream forwarding parameters:
+   * guaranteed normalized path (never raw `req.rawPath`) and scrubbed headers with
+   * `accept-encoding: identity` forced.
+   */
+  prepareUpstreamForward(req: PepHttpRequest<TCaller>): PepPreparedForward<TMeta> {
+    const verdict = this.evaluateHttp(req);
+    if (!verdict.allowed) {
+      return verdict;
+    }
+    const parsed = parseSafeRequestUrl(req.rawPath);
+    if (!parsed.ok) {
+      return {
+        allowed: false,
+        status: 403,
+        code: 'gatekeeper/invalid-path',
+        message: parsed.reason,
+      };
+    }
+    return {
+      allowed: true,
+      method: req.method.toUpperCase(),
+      pathname: parsed.pathname,
+      normalizedPath: parsed.normalizedPath,
+      headers: scrubInboundHeaders(req.headers ?? {}, this.extraStripInboundHeaders),
+      metadata: verdict.metadata,
+    };
+  }
+
   evaluateWsUpgrade(req: PepWsUpgradeRequest<TCaller>): PepVerdict<TMeta> {
+    const headerCheck = validateSensitiveHeaders(req.headers, this.extraSensitiveHeaders);
+    if (!headerCheck.ok) {
+      return {
+        allowed: false,
+        status: headerCheck.status,
+        code: headerCheck.code,
+        message: headerCheck.message,
+      };
+    }
+
     const parsed = parseSafeRequestUrl(req.rawPath);
     if (!parsed.ok) {
       return {
@@ -139,6 +236,13 @@ export class PepPipeline<TCaller = unknown, TMeta = unknown> {
     for (const rule of this.wsRules) {
       const verdict = rule(ctx);
       if (verdict !== undefined) {
+        if (verdict.allowed) {
+          return {
+            allowed: true,
+            normalizedPath: ctx.normalizedPath,
+            metadata: verdict.metadata,
+          };
+        }
         return verdict;
       }
     }

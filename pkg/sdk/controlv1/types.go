@@ -11,11 +11,20 @@ const (
 	RouteReadyz  = "/readyz"
 
 	// 1. Auth
-	RouteAuthSetupStatus = "/v1/auth/setup-status"
-	RouteAuthSetup       = "/v1/auth/setup"
-	RouteAuthLogin       = "/v1/auth/login"
-	RouteAuthMe          = "/v1/auth/me"
-	RouteAuthPassword    = "/v1/auth/password"
+	RouteAuthSetupStatus   = "/v1/auth/setup-status"
+	RouteAuthSetup         = "/v1/auth/setup"
+	RouteAuthLogin         = "/v1/auth/login"
+	RouteAuthRefresh       = "/v1/auth/refresh"
+	RouteAuthLogout        = "/v1/auth/logout"
+	RouteAuthDeviceStart   = "/v1/auth/device/start"
+	RouteAuthDevicePoll    = "/v1/auth/device/poll"
+	RouteAuthDeviceApprove = "/v1/auth/device/approve"
+	RouteAuthKeys          = "/v1/auth/keys"
+	RouteAuthKey           = "/v1/auth/keys/{id}"
+	RouteAuthPreAuth       = "/v1/auth/preauth"
+	RouteAuthExchange      = "/v1/auth/exchange"
+	RouteAuthMe            = "/v1/auth/me"
+	RouteAuthPassword      = "/v1/auth/password"
 
 	// 2. Users
 	RouteUsers             = "/v1/users"
@@ -26,9 +35,11 @@ const (
 	// 3. Nodes, Pairing & Signaling
 	RouteNodes        = "/v1/nodes"
 	RouteNode         = "/v1/nodes/{id}"
+	RouteNodeAccess   = "/v1/nodes/{id}/access"
 	RouteNodeArchive  = "/v1/nodes/{id}/archive"
 	RoutePairStart    = "/v1/pair/start"
 	RoutePairExchange = "/v1/pair/exchange"
+	RoutePairComplete = "/v1/pair/complete"
 	RouteSignalWS     = "/v1/signal/ws"
 
 	// 4. Relays (DERP primary + STUN/TURN)
@@ -45,6 +56,7 @@ const (
 	RoutePolicy             = "/v1/policies/{id}"
 	RoutePolicyCapabilities = "/v1/policy/capabilities"
 	RoutePolicyTicket       = "/v1/policy/ticket"
+	RoutePolicyTickets      = "/v1/policy/tickets"
 
 	// 7. Console Extension Navigation
 	RouteConsoleModules = "/v1/console/modules"
@@ -81,29 +93,61 @@ type UserView struct {
 	UpdatedAt    time.Time       `json:"updatedAt"`
 }
 
-// AuthTokenResponse is returned by /v1/auth/setup and /v1/auth/login.
+// AuthTokenResponse is returned by /v1/auth/setup, /v1/auth/login, /v1/auth/refresh,
+// /v1/auth/device/poll (approved), /v1/auth/preauth, and /v1/auth/exchange.
 type AuthTokenResponse struct {
-	Token     string    `json:"token"`
-	ExpiresAt time.Time `json:"expiresAt"`
-	User      UserView  `json:"user"`
+	AccessToken  string    `json:"access_token"`
+	Token        string    `json:"token"`
+	RefreshToken string    `json:"refresh_token,omitempty"`
+	ExpiresIn    int64     `json:"expires_in,omitempty"`
+	TokenType    string    `json:"token_type,omitempty"`
+	ExpiresAt    time.Time `json:"expiresAt"`
+	User         UserView  `json:"user"`
+}
+
+// DeviceAuthStartResponse is returned by POST /v1/auth/device/start (RFC 8628).
+type DeviceAuthStartResponse struct {
+	DeviceCode              string `json:"device_code"`
+	UserCode                string `json:"user_code"`
+	VerificationURI         string `json:"verification_uri"`
+	VerificationURIComplete string `json:"verification_uri_complete"`
+	ExpiresIn               int64  `json:"expires_in"`
+	Interval                int    `json:"interval"`
+}
+
+// PreAuthKeyView represents a persistent device pre-auth key (secret omitted after creation).
+type PreAuthKeyView struct {
+	ID        string     `json:"id"`
+	UserID    string     `json:"user_id"`
+	Label     string     `json:"label"`
+	Prefix    string     `json:"prefix"`
+	Reusable  bool       `json:"reusable"`
+	ExpiresAt *time.Time `json:"expires_at,omitempty"`
+	UsedCount int        `json:"used_count"`
+	RevokedAt *time.Time `json:"revoked_at,omitempty"`
+	CreatedAt time.Time  `json:"created_at"`
+	Key       string     `json:"key,omitempty"`
 }
 
 // NodeView is the northbound view of a DeviceNet node.
 type NodeView struct {
-	ID           string         `json:"id"`
-	DeviceNetID  string         `json:"deviceNetId"`
-	PublicKey    string         `json:"publicKey"`
-	OwnerID      string         `json:"ownerId"`
-	DisplayName  string         `json:"displayName"`
-	Capabilities []string       `json:"capabilities"`
-	Status       string         `json:"status"`
-	Presence     string         `json:"presence"`
-	BootID       string         `json:"bootId,omitempty"`
-	Endpoints    []string       `json:"endpoints,omitempty"`
-	LastSeenAt   *time.Time     `json:"lastSeenAt,omitempty"`
-	Extra        map[string]any `json:"extra,omitempty"`
-	CreatedAt    time.Time      `json:"createdAt"`
-	UpdatedAt    time.Time      `json:"updatedAt"`
+	ID                string         `json:"id"`
+	DeviceNetID       string         `json:"deviceNetId"`
+	PublicKey         string         `json:"publicKey"`
+	DERPPublicKey     string         `json:"derpPublicKey,omitempty"`
+	OwnerID           string         `json:"ownerId"`
+	DisplayName       string         `json:"displayName"`
+	Capabilities      []string       `json:"capabilities"`
+	Status            string         `json:"status"`
+	AllowRemoteAccess bool           `json:"allowRemoteAccess"`
+	RevocationEpoch   int64          `json:"revocationEpoch"`
+	Presence          string         `json:"presence"`
+	BootID            string         `json:"bootId,omitempty"`
+	Endpoints         []string       `json:"endpoints,omitempty"`
+	LastSeenAt        *time.Time     `json:"lastSeenAt,omitempty"`
+	Extra             map[string]any `json:"extra,omitempty"`
+	CreatedAt         time.Time      `json:"createdAt"`
+	UpdatedAt         time.Time      `json:"updatedAt"`
 }
 
 // RelayView represents a relay_endpoints entry (derp, stun, or turn).

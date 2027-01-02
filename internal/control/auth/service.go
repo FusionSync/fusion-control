@@ -26,15 +26,26 @@ import (
 
 // Sentinel errors for auth and user management.
 var (
-	ErrUnauthenticated   = errors.New("auth: unauthenticated")
-	ErrForbidden         = errors.New("auth: forbidden")
-	ErrAlreadySetup      = errors.New("auth: system already initialized")
-	ErrInvalidCredential = errors.New("auth: invalid username or password")
-	ErrUserDisabled      = errors.New("auth: user account is disabled")
-	ErrUserNotFound      = errors.New("auth: user not found")
-	ErrExternalPassword  = errors.New("auth: external users cannot have local passwords")
-	ErrInvalidPairing    = errors.New("auth: invalid or expired pairing code")
-	ErrConflict          = errors.New("auth: conflict")
+	ErrUnauthenticated      = errors.New("auth: unauthenticated")
+	ErrForbidden            = errors.New("auth: forbidden")
+	ErrAlreadySetup         = errors.New("auth: system already initialized")
+	ErrInvalidCredential    = errors.New("auth: invalid username or password")
+	ErrUserDisabled         = errors.New("auth: user account is disabled")
+	ErrUserNotFound         = errors.New("auth: user not found")
+	ErrExternalPassword     = errors.New("auth: external users cannot have local passwords")
+	ErrInvalidPairing       = errors.New("auth: invalid or expired pairing code")
+	ErrConflict             = errors.New("auth: conflict")
+	ErrInvalidRefreshToken  = errors.New("auth: invalid or expired refresh token")
+	ErrRefreshTokenReused   = errors.New("auth: refresh token reuse detected; session family revoked")
+	ErrInvalidPreAuthKey    = errors.New("auth: invalid, expired, or revoked pre-auth key")
+	ErrPreAuthKeyNotFound   = errors.New("auth: pre-auth key not found")
+	ErrDeviceAuthPending    = errors.New("authorization_pending")
+	ErrDeviceAuthSlowDown   = errors.New("slow_down")
+	ErrDeviceAuthExpired    = errors.New("expired_token")
+	ErrDeviceAuthDenied     = errors.New("access_denied")
+	ErrDeviceAuthNotFound   = errors.New("auth: device authorization code not found")
+	ErrExternalAuthDisabled = errors.New("auth: external authentication exchange is disabled")
+	ErrExternalAuthFailed   = errors.New("auth: external token verification failed")
 )
 
 // Principal is the authenticated caller identity attached to every request context.
@@ -73,15 +84,19 @@ type PairingCode struct {
 	ExpiresAt time.Time `json:"expiresAt"`
 }
 
-// Service manages standalone local auth (setup/login/password), user CRUD,
+// Service manages standalone local auth (setup/login/password), refresh tokens,
+// RFC 8628 device authorization, pre-auth keys, external token exchange, user CRUD,
 // external shadow user sync, JWT issuance/verification (golang-jwt/jwt/v5),
 // bcrypt password hashing, and one-time pairing codes.
 type Service struct {
-	db       *gorm.DB
-	jwtKey   []byte
-	tokenTTL time.Duration
-	pairing  lease.PairingStore
-	clk      clock.Clock
+	db              *gorm.DB
+	jwtKey          []byte
+	tokenTTL        time.Duration
+	refreshTokenTTL time.Duration
+	publicBaseURL   string
+	pairing         lease.PairingStore
+	clk             clock.Clock
+	external        *externalVerifier
 
 	mu      sync.RWMutex
 	apiKeys map[string]uuid.UUID // static API key -> users.id
@@ -89,11 +104,14 @@ type Service struct {
 
 // Config configures auth.Service.
 type Config struct {
-	DB        *gorm.DB
-	JWTSecret []byte
-	TokenTTL  time.Duration
-	Pairing   lease.PairingStore
-	Clock     clock.Clock
+	DB              *gorm.DB
+	JWTSecret       []byte
+	TokenTTL        time.Duration
+	RefreshTokenTTL time.Duration
+	PublicBaseURL   string
+	Pairing         lease.PairingStore
+	Clock           clock.Clock
+	External        ExternalConfig
 }
 
 // NewService creates an auth.Service.
@@ -110,7 +128,11 @@ func NewService(cfg Config) (*Service, error) {
 	}
 	ttl := cfg.TokenTTL
 	if ttl <= 0 {
-		ttl = 24 * time.Hour
+		ttl = 2 * time.Hour
+	}
+	refreshTTL := cfg.RefreshTokenTTL
+	if refreshTTL <= 0 {
+		refreshTTL = 336 * time.Hour
 	}
 	clk := cfg.Clock
 	if clk == nil {
@@ -120,13 +142,20 @@ func NewService(cfg Config) (*Service, error) {
 	if ps == nil {
 		ps = lease.NewMemoryPresence(clk)
 	}
+	extCfg := cfg.External
+	if extCfg.Provider == "" {
+		extCfg.Provider = "external"
+	}
 	return &Service{
-		db:       cfg.DB,
-		jwtKey:   append([]byte(nil), key...),
-		tokenTTL: ttl,
-		pairing:  ps,
-		clk:      clk,
-		apiKeys:  make(map[string]uuid.UUID),
+		db:              cfg.DB,
+		jwtKey:          append([]byte(nil), key...),
+		tokenTTL:        ttl,
+		refreshTokenTTL: refreshTTL,
+		publicBaseURL:   strings.TrimRight(strings.TrimSpace(cfg.PublicBaseURL), "/"),
+		pairing:         ps,
+		clk:             clk,
+		external:        newExternalVerifier(extCfg, clk),
+		apiKeys:         make(map[string]uuid.UUID),
 	}, nil
 }
 

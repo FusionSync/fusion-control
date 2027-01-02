@@ -17,11 +17,15 @@ const EnvConfigFile = "FUSION_CONTROL_CONFIG"
 var ErrInvalidConfig = errors.New("config: invalid configuration")
 
 const (
-	// DERPVerifyModeExtraOrPubkey matches nodes.extra.derp_node_key first, then falls back
-	// to direct 32-byte nodes.public_key comparison.
+	// DERPVerifyModeExtraOrPubkey matches nodes.derp_public_key and nodes.extra.derp_node_key first,
+	// then falls back to direct 32-byte nodes.public_key comparison.
 	DERPVerifyModeExtraOrPubkey = "extra_or_pubkey"
-	// DERPVerifyModeExtraOnly matches only explicit nodes.extra.derp_node_key values.
+	// DERPVerifyModeExtraOnly matches only explicit nodes.derp_public_key or nodes.extra.derp_node_key values.
 	DERPVerifyModeExtraOnly = "extra_only"
+
+	ExternalAuthModeDisabled   = "disabled"
+	ExternalAuthModeJWKS       = "jwks"
+	ExternalAuthModeIntrospect = "introspect"
 )
 
 // Defaults returns a Config populated with safe, production-neutral defaults.
@@ -34,7 +38,19 @@ func Defaults() Config {
 			DSN:    ":memory:",
 		},
 		Auth: AuthConfig{
-			TokenTTL: 24 * time.Hour,
+			TokenTTL:        2 * time.Hour,
+			RefreshTokenTTL: 336 * time.Hour,
+			External: ExternalAuthConfig{
+				Mode:          ExternalAuthModeDisabled,
+				Provider:      "external",
+				JWKSCacheTTL:  5 * time.Minute,
+				ClaimSub:      "sub",
+				ClaimUsername: "preferred_username",
+				ClaimName:     "name",
+				ClaimEmail:    "email",
+				ClaimRole:     "role",
+				HTTPTimeout:   10 * time.Second,
+			},
 		},
 		Relays: RelaySeedConfig{
 			CredentialTTL: 12 * time.Hour,
@@ -126,12 +142,25 @@ func LoadFrom(lookup func(string) (string, bool)) (Config, error) {
 	if v, ok := lookup("FUSION_CONTROL_JWT_SECRET"); ok && strings.TrimSpace(v) != "" {
 		cfg.Auth.JWTSecret = strings.TrimSpace(v)
 	}
-	if v, ok := lookup("FUSION_CONTROL_JWT_TTL"); ok && strings.TrimSpace(v) != "" {
+	if v, ok := lookup("FUSION_ACCESS_TOKEN_TTL"); ok && strings.TrimSpace(v) != "" {
+		d, err := time.ParseDuration(strings.TrimSpace(v))
+		if err != nil {
+			return Config{}, fmt.Errorf("%w: FUSION_ACCESS_TOKEN_TTL: %v", ErrInvalidConfig, err)
+		}
+		cfg.Auth.TokenTTL = d
+	} else if v, ok := lookup("FUSION_CONTROL_JWT_TTL"); ok && strings.TrimSpace(v) != "" {
 		d, err := time.ParseDuration(strings.TrimSpace(v))
 		if err != nil {
 			return Config{}, fmt.Errorf("%w: FUSION_CONTROL_JWT_TTL: %v", ErrInvalidConfig, err)
 		}
 		cfg.Auth.TokenTTL = d
+	}
+	if v, ok := lookup("FUSION_REFRESH_TOKEN_TTL"); ok && strings.TrimSpace(v) != "" {
+		d, err := time.ParseDuration(strings.TrimSpace(v))
+		if err != nil {
+			return Config{}, fmt.Errorf("%w: FUSION_REFRESH_TOKEN_TTL: %v", ErrInvalidConfig, err)
+		}
+		cfg.Auth.RefreshTokenTTL = d
 	}
 	if v, ok := lookup("FUSION_CONTROL_RELAY_KEY_FILE"); ok && strings.TrimSpace(v) != "" {
 		cfg.Auth.RelayCipherKeyFile = strings.TrimSpace(v)
@@ -141,6 +170,54 @@ func LoadFrom(lookup func(string) (string, bool)) (Config, error) {
 	}
 	if v, ok := lookup("FUSION_CONTROL_AUTH_API_KEYS_FILE"); ok && strings.TrimSpace(v) != "" {
 		cfg.Auth.APIKeysFile = strings.TrimSpace(v)
+	}
+
+	// External Auth Exchange (POST /v1/auth/exchange).
+	if v, ok := lookup("FUSION_EXTERNAL_AUTH_MODE"); ok && strings.TrimSpace(v) != "" {
+		cfg.Auth.External.Mode = strings.ToLower(strings.TrimSpace(v))
+	}
+	if v, ok := lookup("FUSION_EXTERNAL_PROVIDER"); ok && strings.TrimSpace(v) != "" {
+		cfg.Auth.External.Provider = strings.TrimSpace(v)
+	}
+	if v, ok := lookup("FUSION_EXTERNAL_JWKS_URL"); ok && strings.TrimSpace(v) != "" {
+		cfg.Auth.External.JWKSURL = strings.TrimSpace(v)
+	}
+	if v, ok := lookup("FUSION_EXTERNAL_JWKS_CACHE_TTL"); ok && strings.TrimSpace(v) != "" {
+		d, err := time.ParseDuration(strings.TrimSpace(v))
+		if err != nil || d <= 0 {
+			return Config{}, fmt.Errorf("%w: FUSION_EXTERNAL_JWKS_CACHE_TTL: invalid duration", ErrInvalidConfig)
+		}
+		cfg.Auth.External.JWKSCacheTTL = d
+	}
+	if v, ok := lookup("FUSION_EXTERNAL_ISSUER"); ok && strings.TrimSpace(v) != "" {
+		cfg.Auth.External.Issuer = strings.TrimSpace(v)
+	}
+	if v, ok := lookup("FUSION_EXTERNAL_AUDIENCE"); ok && strings.TrimSpace(v) != "" {
+		cfg.Auth.External.Audience = strings.TrimSpace(v)
+	}
+	if v, ok := lookup("FUSION_EXTERNAL_CLAIM_SUB"); ok && strings.TrimSpace(v) != "" {
+		cfg.Auth.External.ClaimSub = strings.TrimSpace(v)
+	}
+	if v, ok := lookup("FUSION_EXTERNAL_CLAIM_USERNAME"); ok && strings.TrimSpace(v) != "" {
+		cfg.Auth.External.ClaimUsername = strings.TrimSpace(v)
+	}
+	if v, ok := lookup("FUSION_EXTERNAL_CLAIM_NAME"); ok && strings.TrimSpace(v) != "" {
+		cfg.Auth.External.ClaimName = strings.TrimSpace(v)
+	}
+	if v, ok := lookup("FUSION_EXTERNAL_CLAIM_EMAIL"); ok && strings.TrimSpace(v) != "" {
+		cfg.Auth.External.ClaimEmail = strings.TrimSpace(v)
+	}
+	if v, ok := lookup("FUSION_EXTERNAL_CLAIM_ROLE"); ok && strings.TrimSpace(v) != "" {
+		cfg.Auth.External.ClaimRole = strings.TrimSpace(v)
+	}
+	if v, ok := lookup("FUSION_EXTERNAL_INTROSPECT_URL"); ok && strings.TrimSpace(v) != "" {
+		cfg.Auth.External.IntrospectURL = strings.TrimSpace(v)
+	}
+	if v, ok := lookup("FUSION_EXTERNAL_INTROSPECT_AUTH_HEADER"); ok && strings.TrimSpace(v) != "" {
+		cfg.Auth.External.IntrospectAuth = strings.TrimSpace(v)
+	}
+	if v, ok := lookup("FUSION_EXTERNAL_INTROSPECT_AUTH_HEADER_FILE"); ok && strings.TrimSpace(v) != "" {
+		cfg.Auth.External.IntrospectAuthFile = strings.TrimSpace(v)
 	}
 
 	// Relay seeds (DERP primary + STUN/TURN).
@@ -248,6 +325,22 @@ func Validate(cfg Config) error {
 	}
 	if cfg.Auth.TokenTTL <= 0 {
 		return fmt.Errorf("%w: auth.tokenTTL must be positive", ErrInvalidConfig)
+	}
+	if cfg.Auth.RefreshTokenTTL <= 0 {
+		return fmt.Errorf("%w: auth.refreshTokenTTL must be positive", ErrInvalidConfig)
+	}
+	switch cfg.Auth.External.Mode {
+	case "", ExternalAuthModeDisabled:
+	case ExternalAuthModeJWKS:
+		if strings.TrimSpace(cfg.Auth.External.JWKSURL) == "" {
+			return fmt.Errorf("%w: FUSION_EXTERNAL_JWKS_URL is required when FUSION_EXTERNAL_AUTH_MODE=jwks", ErrInvalidConfig)
+		}
+	case ExternalAuthModeIntrospect:
+		if strings.TrimSpace(cfg.Auth.External.IntrospectURL) == "" {
+			return fmt.Errorf("%w: FUSION_EXTERNAL_INTROSPECT_URL is required when FUSION_EXTERNAL_AUTH_MODE=introspect", ErrInvalidConfig)
+		}
+	default:
+		return fmt.Errorf("%w: unsupported FUSION_EXTERNAL_AUTH_MODE %q", ErrInvalidConfig, cfg.Auth.External.Mode)
 	}
 	if cfg.Relays.CredentialTTL <= 0 {
 		return fmt.Errorf("%w: relays.credentialTTL must be positive", ErrInvalidConfig)

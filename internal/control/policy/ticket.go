@@ -29,16 +29,17 @@ type TicketActionRule struct {
 // TicketClaims is the JWT payload signed by the control plane (EdDSA) and verified offline
 // by any remote capability-domain Policy Enforcement Point (PEP).
 type TicketClaims struct {
-	Domain       string             `json:"domain"`
-	NodeID       string             `json:"node_id"`
-	OwnerID      string             `json:"owner_id"`
-	IsOwner      bool               `json:"is_owner"`
-	SessionID    string             `json:"session_id,omitempty"`
-	Allow        []string           `json:"allow,omitempty"`
-	Deny         []string           `json:"deny,omitempty"`
-	Conditions   Conditions         `json:"conditions,omitempty"`
-	Rules        []TicketActionRule `json:"rules,omitempty"`
-	DomainClaims map[string]any     `json:"domain_claims,omitempty"`
+	Domain          string             `json:"domain"`
+	NodeID          string             `json:"node_id"`
+	OwnerID         string             `json:"owner_id"`
+	IsOwner         bool               `json:"is_owner"`
+	RevocationEpoch int64              `json:"revocation_epoch"`
+	SessionID       string             `json:"session_id,omitempty"`
+	Allow           []string           `json:"allow,omitempty"`
+	Deny            []string           `json:"deny,omitempty"`
+	Conditions      Conditions         `json:"conditions,omitempty"`
+	Rules           []TicketActionRule `json:"rules,omitempty"`
+	DomainClaims    map[string]any     `json:"domain_claims,omitempty"`
 	jwt.RegisteredClaims
 }
 
@@ -106,6 +107,24 @@ func (e *Engine) IssueTicket(
 	sessionID string,
 	ttl time.Duration,
 ) (string, TicketClaims, error) {
+	return e.IssueTicketWithEpoch(ctx, subjectID, nodeID, ownerID, domain, sessionID, ttl, 1)
+}
+
+// IssueTicketWithEpoch embeds the target node's monotonic revocation_epoch into the signed ticket
+// so PEPs can reject revoked tickets immediately upon receiving a real-time revocation push.
+func (e *Engine) IssueTicketWithEpoch(
+	ctx context.Context,
+	subjectID uuid.UUID,
+	nodeID uuid.UUID,
+	ownerID uuid.UUID,
+	domain string,
+	sessionID string,
+	ttl time.Duration,
+	revocationEpoch int64,
+) (string, TicketClaims, error) {
+	if revocationEpoch <= 0 {
+		revocationEpoch = 1
+	}
 	if e.signer == nil {
 		return "", TicketClaims{}, errors.New("policy: ticket signer not configured")
 	}
@@ -232,16 +251,17 @@ func (e *Engine) IssueTicket(
 
 	exp := now.Add(ttl)
 	claims := TicketClaims{
-		Domain:       domain,
-		NodeID:       nodeID.String(),
-		OwnerID:      ownerID.String(),
-		IsOwner:      isOwner,
-		SessionID:    sessionID,
-		Allow:        allowedActions,
-		Deny:         deniedActions,
-		Conditions:   topCond,
-		Rules:        actionRules,
-		DomainClaims: enriched,
+		Domain:          domain,
+		NodeID:          nodeID.String(),
+		OwnerID:         ownerID.String(),
+		IsOwner:         isOwner,
+		RevocationEpoch: revocationEpoch,
+		SessionID:       sessionID,
+		Allow:           allowedActions,
+		Deny:            deniedActions,
+		Conditions:      topCond,
+		Rules:           actionRules,
+		DomainClaims:    enriched,
 		RegisteredClaims: jwt.RegisteredClaims{
 			ID:        store.NewUUIDv7().String(),
 			Subject:   subjectID.String(),

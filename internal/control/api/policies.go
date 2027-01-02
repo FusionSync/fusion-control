@@ -102,6 +102,9 @@ func (s *Server) handleUpsertPolicy(c *gin.Context) {
 		mapDomainErr(c, err)
 		return
 	}
+	if rule.Effect == store.PolicyEffectDeny && s.deps.Mesh != nil {
+		s.deps.Mesh.BroadcastPolicyRevocation(c.Request.Context(), rule, "policy_deny_upserted")
+	}
 	c.JSON(http.StatusOK, rule)
 }
 
@@ -262,7 +265,34 @@ func (s *Server) handleUpdatePolicy(c *gin.Context) {
 		mapDomainErr(c, err)
 		return
 	}
+	if s.deps.Mesh != nil && policyChangeNarrowsOrRevokes(existing, updated) {
+		s.deps.Mesh.BroadcastPolicyRevocation(c.Request.Context(), existing, "policy_updated")
+		if existing.ResourceID != updated.ResourceID || existing.SubjectID != updated.SubjectID {
+			s.deps.Mesh.BroadcastPolicyRevocation(c.Request.Context(), updated, "policy_updated")
+		}
+	}
 	c.JSON(http.StatusOK, updated)
+}
+
+func policyChangeNarrowsOrRevokes(before, after store.PolicyRule) bool {
+	if after.Effect == store.PolicyEffectDeny {
+		return true
+	}
+	if before.Effect == store.PolicyEffectAllow {
+		if before.Domain != after.Domain ||
+			before.Action != after.Action ||
+			before.SubjectType != after.SubjectType ||
+			before.SubjectID != after.SubjectID ||
+			before.ResourceType != after.ResourceType ||
+			before.ResourceID != after.ResourceID ||
+			string(before.Conditions) != string(after.Conditions) {
+			return true
+		}
+		if after.ExpiresAt != nil && (before.ExpiresAt == nil || after.ExpiresAt.Before(*before.ExpiresAt)) {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *Server) handleDeletePolicy(c *gin.Context) {
@@ -271,12 +301,12 @@ func (s *Server) handleDeletePolicy(c *gin.Context) {
 	if !ok {
 		return
 	}
+	existing, err := s.deps.Policy.Get(c.Request.Context(), id)
+	if err != nil {
+		mapDomainErr(c, err)
+		return
+	}
 	if !p.IsAdmin() {
-		existing, err := s.deps.Policy.Get(c.Request.Context(), id)
-		if err != nil {
-			mapDomainErr(c, err)
-			return
-		}
 		if store.PolicySourceWeight(callerMaxPolicySource(p)) < store.PolicySourceWeight(existing.Source) {
 			writeLocalizedErr(c, http.StatusForbidden, "forbidden", "err.policy_source_priority", nil, policy.ErrSourcePriorityError.Error())
 			return
@@ -289,6 +319,9 @@ func (s *Server) handleDeletePolicy(c *gin.Context) {
 	if err := s.deps.Policy.Delete(c.Request.Context(), id, callerMaxPolicySource(p)); err != nil {
 		mapDomainErr(c, err)
 		return
+	}
+	if s.deps.Mesh != nil {
+		s.deps.Mesh.BroadcastPolicyRevocation(c.Request.Context(), existing, "policy_deleted")
 	}
 	c.JSON(http.StatusOK, gin.H{"ok": true})
 }
@@ -371,8 +404,16 @@ func (s *Server) handleIssuePolicyTicket(c *gin.Context) {
 		mapDomainErr(c, err)
 		return
 	}
+	if node.Status == store.NodeStatusArchived {
+		writeLocalizedErr(c, http.StatusForbidden, "node_archived", "err.node_archived", nil, "target node is archived")
+		return
+	}
+	if !node.AllowRemoteAccess {
+		writeLocalizedErr(c, http.StatusForbidden, "remote_access_disabled", "err.remote_access_disabled", nil, "target node has disabled remote access")
+		return
+	}
 	ttl := time.Duration(req.TTLSeconds) * time.Second
-	tok, claims, err := s.deps.Policy.IssueTicket(
+	tok, claims, err := s.deps.Policy.IssueTicketWithEpoch(
 		c.Request.Context(),
 		p.UserID,
 		node.ID,
@@ -380,6 +421,7 @@ func (s *Server) handleIssuePolicyTicket(c *gin.Context) {
 		domain,
 		strings.TrimSpace(req.SessionID),
 		ttl,
+		node.RevocationEpoch,
 	)
 	if err != nil {
 		if errors.Is(err, policy.ErrDomainRequired) || errors.Is(err, policy.ErrInvalidRule) {

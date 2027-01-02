@@ -32,9 +32,32 @@ export interface UserView {
 }
 
 export interface AuthTokenResponse {
+  access_token?: string;
   token: string;
+  refresh_token?: string;
+  expires_in?: number;
+  token_type?: string;
   expiresAt: string;
   user: UserView;
+}
+
+export interface DeviceAuthApproveResponse {
+  ok: boolean;
+  status: string;
+  user_code: string;
+}
+
+export interface PreAuthKeyView {
+  id: string;
+  user_id: string;
+  label: string;
+  prefix: string;
+  reusable: boolean;
+  expires_at?: string;
+  used_count: number;
+  revoked_at?: string;
+  created_at: string;
+  key?: string;
 }
 
 export interface PairingCodeResponse {
@@ -46,10 +69,13 @@ export interface NodeView {
   id: string;
   deviceNetId: string;
   publicKey: string;
+  derpPublicKey?: string;
   ownerId: string;
   displayName: string;
   capabilities: string[];
   status: NodeStatus;
+  allowRemoteAccess?: boolean;
+  revocationEpoch?: number;
   presence: string;
   bootId?: string;
   endpoints?: string[];

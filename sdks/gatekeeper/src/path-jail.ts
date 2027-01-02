@@ -2,7 +2,9 @@
  * Canonical realpath-anchored path jail for `@fusionsync/gatekeeper`.
  *
  * Prevents directory traversal, symlink escapes (existing or dangling),
- * symlink loops (`ELOOP`), and fails closed whenever `allowedRoots` is empty.
+ * symlink loops (`ELOOP`), and TOCTOU symlink-swap escapes by freshly
+ * re-resolving both allowed root anchors and target ancestry via `realpathSync`
+ * on every single path check (never trusting stale cached root strings).
  */
 
 import fs from 'node:fs';
@@ -183,21 +185,90 @@ export function canonicalizeRootList(
 }
 
 /**
+ * Resolves `candidatePath` and verifies it resides inside at least one of `allowedRoots`,
+ * re-evaluating `realpathSync` on both the allowed root anchors and target ancestry on
+ * every invocation (with a second verification barrier to mitigate TOCTOU symlink swaps).
+ *
+ * Returns the verified canonical path, or `null` (fail-closed) on any violation or error.
+ */
+export function resolveVerifiedPathWithinRoots(
+  candidatePath: string,
+  allowedRoots: readonly string[],
+  baseDir?: string,
+): string | null {
+  if (allowedRoots.length === 0) return null;
+  try {
+    // Pass 1: freshly re-realpath every allowed root anchor strictly.
+    const resolvedRoots: string[] = [];
+    for (const root of allowedRoots) {
+      const strictRoot = resolveCanonicalRootStrict(root);
+      if (!strictRoot) return null;
+      resolvedRoots.push(strictRoot);
+    }
+
+    const effectiveBase = baseDir ? resolveCanonicalPath(baseDir) : resolvedRoots[0]!;
+    const canonicalTarget = resolveCanonicalPath(candidatePath, effectiveBase);
+
+    const matchedIndex = resolvedRoots.findIndex((root) =>
+      isCanonicalPathWithinRoots(canonicalTarget, [root]),
+    );
+    if (matchedIndex < 0) {
+      return null;
+    }
+
+    // Pass 2 (TOCTOU barrier): re-realpath the matched root anchor and target ancestry
+    // to confirm neither symlink target shifted mid-resolution.
+    const recheckedRoot = resolveCanonicalRootStrict(allowedRoots[matchedIndex]!);
+    if (!recheckedRoot || recheckedRoot !== resolvedRoots[matchedIndex]) {
+      return null;
+    }
+    const recheckedTarget = resolveCanonicalPath(candidatePath, effectiveBase);
+    if (recheckedTarget !== canonicalTarget || !isCanonicalPathWithinRoots(recheckedTarget, [recheckedRoot])) {
+      return null;
+    }
+
+    return recheckedTarget;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Checks whether `candidatePath` resolves inside at least one of `allowedRoots`.
- * Fails closed (`false`) if `allowedRoots` is empty or any path resolution fails.
+ * Always re-`realpath`s allowed roots and target ancestry on every call; fails closed (`false`)
+ * if `allowedRoots` is empty or any path resolution fails.
  */
 export function isPathWithinAllowedRoots(
   candidatePath: string,
   allowedRoots: readonly string[],
   baseDir?: string,
 ): boolean {
-  if (allowedRoots.length === 0) return false;
-  try {
-    const resolvedRoots = allowedRoots.map((root) => resolveCanonicalPath(root));
-    const effectiveBase = baseDir ?? resolvedRoots[0]!;
-    const canonicalTarget = resolveCanonicalPath(candidatePath, effectiveBase);
-    return isCanonicalPathWithinRoots(canonicalTarget, resolvedRoots);
-  } catch {
-    return false;
+  return resolveVerifiedPathWithinRoots(candidatePath, allowedRoots, baseDir) !== null;
+}
+
+/**
+ * TOCTOU-resistant PathJail storing raw root path specifications and freshly
+ * re-resolving all root anchors and target ancestry via `realpathSync` on every call
+ * (never caching stale canonical root strings).
+ */
+export class PathJail {
+  private readonly rawRoots: readonly string[];
+
+  constructor(allowedRoots: readonly string[]) {
+    this.rawRoots = [...allowedRoots];
   }
+
+  /** Returns the verified canonical path or `null` if outside the jail or invalid. */
+  resolve(candidatePath: string, baseDir?: string): string | null {
+    return resolveVerifiedPathWithinRoots(candidatePath, this.rawRoots, baseDir);
+  }
+
+  /** Returns true iff `candidatePath` resolves inside the freshly realpath-anchored roots. */
+  isAllowed(candidatePath: string, baseDir?: string): boolean {
+    return this.resolve(candidatePath, baseDir) !== null;
+  }
+}
+
+export function createPathJail(allowedRoots: readonly string[]): PathJail {
+  return new PathJail(allowedRoots);
 }

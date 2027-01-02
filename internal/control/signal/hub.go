@@ -3,6 +3,7 @@ package signal
 import (
 	"context"
 	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,6 +15,7 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
 	"github.com/gorilla/websocket"
+	"github.com/redis/go-redis/v9"
 
 	"github.com/FusionSync/fusion-control/internal/pkg/clock"
 )
@@ -29,6 +31,12 @@ type Envelope struct {
 	Kind         string          `json:"kind"`
 	Payload      json.RawMessage `json:"payload"`
 	CreatedAt    time.Time       `json:"createdAt"`
+}
+
+type redisSignalMessage struct {
+	OriginID string    `json:"originId"`
+	NodeID   uuid.UUID `json:"nodeId"`
+	Envelope Envelope  `json:"envelope"`
 }
 
 type channelClaims struct {
@@ -71,16 +79,22 @@ func (c *wsClient) closeWithCode(code int, reason string) {
 	_ = c.conn.Close()
 }
 
-// Hub is a gorilla/websocket signaling hub with golang-jwt/jwt/v5 channel tokens.
+// Hub is a gorilla/websocket signaling hub with golang-jwt/jwt/v5 channel tokens
+// and optional Redis Pub/Sub cross-replica fan-out.
 type Hub struct {
 	upgrader    websocket.Upgrader
 	publicWSURL string
 	signingKey  []byte
 	clk         clock.Clock
+	originID    string
 
-	mu     sync.RWMutex
-	nextID uint64
-	subs   map[uuid.UUID]map[uint64]*wsClient
+	mu          sync.RWMutex
+	nextID      uint64
+	subs        map[uuid.UUID]map[uint64]*wsClient
+	redisClient *redis.Client
+	redisChan   string
+	redisCancel context.CancelFunc
+	redisWG     sync.WaitGroup
 }
 
 // NewHub constructs a gorilla/websocket signaling Hub.
@@ -97,6 +111,8 @@ func NewHub(publicWSURL string, signingKey []byte, clk clock.Clock) (*Hub, error
 	if publicWSURL == "" {
 		publicWSURL = "/v1/signal/ws"
 	}
+	var oid [8]byte
+	_, _ = rand.Read(oid[:])
 	return &Hub{
 		upgrader: websocket.Upgrader{
 			ReadBufferSize:  4096,
@@ -106,8 +122,78 @@ func NewHub(publicWSURL string, signingKey []byte, clk clock.Clock) (*Hub, error
 		publicWSURL: publicWSURL,
 		signingKey:  append([]byte(nil), signingKey...),
 		clk:         clk,
+		originID:    hex.EncodeToString(oid[:]),
 		subs:        make(map[uuid.UUID]map[uint64]*wsClient),
 	}, nil
+}
+
+// AttachRedis connects the Hub to Redis Pub/Sub so Publish broadcasts signaling and
+// real-time revocation events across multiple control-plane replicas.
+func (h *Hub) AttachRedis(ctx context.Context, client *redis.Client, keyPrefix string) error {
+	if client == nil {
+		return nil
+	}
+	prefix := strings.TrimRight(strings.TrimSpace(keyPrefix), ":")
+	if prefix == "" {
+		prefix = "fusion"
+	}
+	chName := prefix + ":signal:events"
+
+	subCtx, cancel := context.WithCancel(context.Background())
+	ps := client.Subscribe(subCtx, chName)
+	if _, err := ps.Receive(ctx); err != nil {
+		cancel()
+		_ = ps.Close()
+		return fmt.Errorf("signal: subscribe redis channel %s: %w", chName, err)
+	}
+
+	h.mu.Lock()
+	if h.redisCancel != nil {
+		h.redisCancel()
+	}
+	h.redisClient = client
+	h.redisChan = chName
+	h.redisCancel = cancel
+	h.redisWG.Add(1)
+	h.mu.Unlock()
+
+	go func() {
+		defer h.redisWG.Done()
+		defer func() { _ = ps.Close() }()
+		ch := ps.Channel()
+		for {
+			select {
+			case <-subCtx.Done():
+				return
+			case msg, ok := <-ch:
+				if !ok {
+					return
+				}
+				var wire redisSignalMessage
+				if err := json.Unmarshal([]byte(msg.Payload), &wire); err != nil {
+					continue
+				}
+				if wire.OriginID == h.originID || wire.NodeID == uuid.Nil {
+					continue
+				}
+				_ = h.publishLocal(wire.NodeID, wire.Envelope)
+			}
+		}
+	}()
+	return nil
+}
+
+// Close stops any attached Redis Pub/Sub listener.
+func (h *Hub) Close() {
+	h.mu.Lock()
+	cancel := h.redisCancel
+	h.redisCancel = nil
+	h.redisClient = nil
+	h.mu.Unlock()
+	if cancel != nil {
+		cancel()
+		h.redisWG.Wait()
+	}
 }
 
 // SetPublicWSURL updates the advertised WebSocket URL.
@@ -164,7 +250,8 @@ func (h *Hub) VerifyChannelToken(tok string) (uuid.UUID, uuid.UUID, error) {
 	return nid, oid, nil
 }
 
-// Publish pushes an Envelope JSON text frame to all active WebSocket connections for nodeID.
+// Publish pushes an Envelope JSON text frame to all active WebSocket connections for nodeID,
+// and fans out via Redis Pub/Sub when attached.
 func (h *Hub) Publish(ctx context.Context, nodeID uuid.UUID, env Envelope) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -172,6 +259,28 @@ func (h *Hub) Publish(ctx context.Context, nodeID uuid.UUID, env Envelope) error
 	if env.CreatedAt.IsZero() {
 		env.CreatedAt = h.clk.Now().UTC()
 	}
+	if err := h.publishLocal(nodeID, env); err != nil {
+		return err
+	}
+
+	h.mu.RLock()
+	rc := h.redisClient
+	ch := h.redisChan
+	h.mu.RUnlock()
+	if rc != nil && ch != "" {
+		wire, err := json.Marshal(redisSignalMessage{
+			OriginID: h.originID,
+			NodeID:   nodeID,
+			Envelope: env,
+		})
+		if err == nil {
+			_ = rc.Publish(ctx, ch, wire).Err()
+		}
+	}
+	return nil
+}
+
+func (h *Hub) publishLocal(nodeID uuid.UUID, env Envelope) error {
 	data, err := json.Marshal(env)
 	if err != nil {
 		return err
@@ -215,6 +324,17 @@ func (h *Hub) SubscriberCount(nodeID uuid.UUID) int {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
 	return len(h.subs[nodeID])
+}
+
+// ConnectedNodeIDs returns all node IDs currently connected to this hub instance.
+func (h *Hub) ConnectedNodeIDs() []uuid.UUID {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	out := make([]uuid.UUID, 0, len(h.subs))
+	for id := range h.subs {
+		out = append(out, id)
+	}
+	return out
 }
 
 // ServeHTTP handles GET /v1/signal/ws upgrades using gorilla/websocket.

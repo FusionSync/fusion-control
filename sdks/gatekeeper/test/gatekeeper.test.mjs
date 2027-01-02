@@ -4,15 +4,22 @@ import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
+import { Readable } from 'node:stream';
 import { describe, it } from 'node:test';
 import zlib from 'node:zlib';
 
 import {
+  DEFAULT_MAX_DECOMPRESSED_BYTES,
   DecompressionLimitError,
+  PathJail,
   PepPipeline,
   UnsupportedEncodingError,
+  buildNormalizedUpstreamUrl,
   canonicalizeRootList,
+  createBoundedDecompressStream,
+  createPathJail,
   decompressBounded,
+  decompressUpstreamStream,
   evaluateActionRules,
   evaluateTicketAction,
   isPathWithinAllowedRoots,
@@ -22,6 +29,9 @@ import {
   resolveCanonicalRootStrict,
   scrubInboundHeaders,
   scrubOutboundHeaders,
+  strictSingleHeader,
+  validateInboundContentEncoding,
+  validateSensitiveHeaders,
   verifyPolicyTicket,
 } from '../dist/index.js';
 
@@ -324,5 +334,228 @@ describe('@fusionsync/gatekeeper pluggable HTTP/WS PEP pipeline', () => {
     const wsDenied = pep.evaluateWsUpgrade({ caller: { id: 'u1' }, rawPath: '/ws/admin' });
     assert.equal(wsDenied.allowed, false);
     if (!wsDenied.allowed) assert.equal(wsDenied.code, 'gatekeeper/ws-route-not-allowed');
+  });
+});
+
+describe('@fusionsync/gatekeeper security hardening (all 5 blind-review vectors)', () => {
+  it('1. Normalized path forwarding collapses duplicate slashes, decodes safe pct-encoding, and never forwards raw req.url', () => {
+    const dup = parseSafeRequestUrl('/api//v1///items?a=1');
+    assert.equal(dup.ok, true);
+    if (dup.ok) {
+      assert.equal(dup.pathname, '/api/v1/items');
+      assert.equal(dup.normalizedPath, '/api/v1/items?a=1');
+    }
+
+    const encoded = parseSafeRequestUrl('/api/%68ealth?check=1');
+    assert.equal(encoded.ok, true);
+    if (encoded.ok) {
+      assert.equal(encoded.pathname, '/api/health');
+      assert.equal(encoded.normalizedPath, '/api/health?check=1');
+    }
+
+    const upstream = buildNormalizedUpstreamUrl('http://127.0.0.1:9000/base/', '/api//%761///items?x=2');
+    assert.equal(upstream.ok, true);
+    if (upstream.ok) {
+      assert.equal(upstream.normalizedPath, '/api/v1/items?x=2');
+      assert.equal(upstream.url.toString(), 'http://127.0.0.1:9000/base/api/v1/items?x=2');
+    }
+
+    // Fragment, dot segments, and protocol-relative paths remain strictly rejected.
+    assert.equal(buildNormalizedUpstreamUrl('http://127.0.0.1:9000', '/api/items#frag').ok, false);
+    assert.equal(buildNormalizedUpstreamUrl('http://127.0.0.1:9000', '/api/../secret').ok, false);
+    assert.equal(buildNormalizedUpstreamUrl('http://127.0.0.1:9000', '//evil.example/api').ok, false);
+
+    // PepPipeline.prepareUpstreamForward returns canonical normalizedPath (never rawPath).
+    const pep = new PepPipeline({
+      httpRules: [(ctx) => (ctx.pathname === '/api/health' ? { allowed: true } : undefined)],
+    });
+    const prep = pep.prepareUpstreamForward({
+      caller: { id: 'u1' },
+      method: 'get',
+      rawPath: '/api//%68ealth?ok=1',
+      headers: { 'Accept-Encoding': 'gzip, br', 'X-Trace': 't1' },
+    });
+    assert.equal(prep.allowed, true);
+    if (prep.allowed) {
+      assert.equal(prep.normalizedPath, '/api/health?ok=1');
+      assert.equal(prep.headers['accept-encoding'], 'identity');
+      assert.equal(prep.headers['x-trace'], 't1');
+    }
+  });
+
+  it('2. Rejects inbound compressed payloads (Content-Encoding != identity) with HTTP 415', () => {
+    const pep = new PepPipeline({
+      httpRules: [() => ({ allowed: true })],
+    });
+
+    for (const enc of ['gzip', 'br', 'deflate', 'zstd', 'identity, gzip']) {
+      const check = validateInboundContentEncoding({ 'Content-Encoding': enc });
+      assert.equal(check.ok, false);
+      if (!check.ok) {
+        assert.equal(check.status, 415);
+        assert.equal(check.code, 'gatekeeper/unsupported-media-type');
+      }
+    }
+
+    const resGzip = pep.evaluateHttp({
+      caller: { id: 'u1' },
+      method: 'POST',
+      rawPath: '/api/upload',
+      headers: { 'Content-Encoding': 'gzip' },
+    });
+    assert.equal(resGzip.allowed, false);
+    if (!resGzip.allowed) {
+      assert.equal(resGzip.status, 415);
+      assert.equal(resGzip.code, 'gatekeeper/unsupported-media-type');
+    }
+
+    // identity and absent Content-Encoding are permitted.
+    assert.equal(validateInboundContentEncoding({}).ok, true);
+    assert.equal(validateInboundContentEncoding({ 'Content-Encoding': 'identity' }).ok, true);
+    assert.equal(
+      pep.evaluateHttp({
+        caller: { id: 'u1' },
+        method: 'POST',
+        rawPath: '/api/upload',
+        headers: { 'Content-Encoding': 'identity' },
+      }).allowed,
+      true,
+    );
+  });
+
+  it('3. Forces accept-encoding: identity upstream and aborts compressed upstream zip-bombs via bounded stream', async () => {
+    const forwarded = scrubInboundHeaders({
+      'Accept-Encoding': 'gzip, deflate, br',
+      'X-Custom': 'ok',
+    });
+    assert.equal(forwarded['accept-encoding'], 'identity');
+    assert.equal(forwarded['x-custom'], 'ok');
+    assert.equal(DEFAULT_MAX_DECOMPRESSED_BYTES, 16 * 1024 * 1024);
+
+    // Rejects maxBytes exceeding 16 MiB hard ceiling.
+    assert.throws(() => createBoundedDecompressStream('gzip', { maxBytes: 32 * 1024 * 1024 }), RangeError);
+
+    // Valid compressed upstream response stream decompresses cleanly.
+    const goodBody = Buffer.from('upstream payload data '.repeat(200), 'utf8');
+    const goodGz = zlib.gzipSync(goodBody);
+    const out = await decompressUpstreamStream(Readable.from([goodGz]), 'gzip', { maxBytes: 64 * 1024 });
+    assert.deepEqual(out, goodBody);
+
+    // Zip-bomb upstream stream aborts immediately on overflow without OOM.
+    const bomb = zlib.gzipSync(Buffer.alloc(2 * 1024 * 1024, 0x5a));
+    const bombStream = Readable.from([bomb]);
+    await assert.rejects(
+      () => decompressUpstreamStream(bombStream, 'gzip', { maxBytes: 8192 }),
+      (err) => err instanceof DecompressionLimitError && err.code === 'gatekeeper/decompression-limit-exceeded',
+    );
+    assert.equal(bombStream.destroyed, true);
+  });
+
+  it('4. Rejects duplicate, string[], comma-joined, and conflicting security-sensitive headers', () => {
+    const pep = new PepPipeline({
+      httpRules: [() => ({ allowed: true })],
+      extraSensitiveHeaders: ['x-custom-ticket'],
+    });
+
+    const badHeaderSets = [
+      { host: ['a.local', 'b.local'] },
+      { Host: 'a.local', host: 'b.local' },
+      { host: 'a.local, b.local' },
+      { 'content-length': ['10', '20'] },
+      { 'content-length': '10, 20' },
+      { 'content-length': 'not-a-number' },
+      { 'transfer-encoding': ['chunked', 'identity'] },
+      { 'transfer-encoding': 'chunked, identity' },
+      { 'content-length': '10', 'transfer-encoding': 'chunked' },
+      { authorization: ['Bearer a', 'Bearer b'] },
+      { authorization: 'Bearer a, Bearer b' },
+      { 'x-fusion-policy-ticket': ['t1', 't2'] },
+      { 'x-custom-ticket': 't1, t2' },
+      { 'x-custom': 'val\r\nInjected: 1' },
+    ];
+
+    for (const headers of badHeaderSets) {
+      const check = validateSensitiveHeaders(headers, ['x-custom-ticket']);
+      assert.equal(check.ok, false, `Expected headers ${JSON.stringify(headers)} to be rejected`);
+      const verdict = pep.evaluateHttp({
+        caller: { id: 'u1' },
+        method: 'GET',
+        rawPath: '/api/ok',
+        headers,
+      });
+      assert.equal(verdict.allowed, false);
+      if (!verdict.allowed) {
+        assert.equal(verdict.status, 400);
+        assert.equal(verdict.code, 'gatekeeper/invalid-headers');
+      }
+    }
+
+    assert.equal(strictSingleHeader({ Authorization: 'Bearer abc' }, 'authorization'), 'Bearer abc');
+    assert.throws(() => strictSingleHeader({ authorization: ['Bearer a', 'Bearer b'] }, 'authorization'));
+  });
+
+  it('5. Path Jail TOCTOU defense re-realpaths root anchors and target ancestry on every resolution', () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'fusion-gk-toctou-'));
+    try {
+      const safeDir = path.join(tmp, 'safe-root');
+      const outsideDir = path.join(tmp, 'outside-secret');
+      const rootLink = path.join(tmp, 'active-root');
+      fs.mkdirSync(path.join(safeDir, 'work'), { recursive: true });
+      fs.mkdirSync(outsideDir, { recursive: true });
+      fs.writeFileSync(path.join(safeDir, 'work', 'ok.txt'), 'safe');
+      fs.writeFileSync(path.join(outsideDir, 'secret.txt'), 'top-secret');
+
+      // Point root anchor symlink at safeDir initially.
+      fs.symlinkSync(safeDir, rootLink);
+
+      const jail = createPathJail([rootLink]);
+      assert.ok(jail instanceof PathJail);
+      const firstResolved = jail.resolve(path.join(safeDir, 'work', 'ok.txt'));
+      assert.equal(firstResolved, fs.realpathSync(path.join(safeDir, 'work', 'ok.txt')));
+
+      // Attack A: Swap a subdirectory inside the allowed root to a symlink pointing outside.
+      const subDir = path.join(safeDir, 'work');
+      fs.rmSync(subDir, { recursive: true, force: true });
+      fs.symlinkSync(outsideDir, subDir);
+      assert.equal(jail.isAllowed(path.join(rootLink, 'work', 'secret.txt')), false);
+      assert.equal(isPathWithinAllowedRoots(path.join(rootLink, 'work', 'secret.txt'), [rootLink]), false);
+
+      // Attack B: Swap the root anchor symlink itself to a different directory;
+      // previously allowed path under safeDir MUST no longer pass (no stale cached root!).
+      const altSafe = path.join(tmp, 'alt-safe');
+      fs.mkdirSync(altSafe, { recursive: true });
+      fs.unlinkSync(rootLink);
+      fs.symlinkSync(altSafe, rootLink);
+      assert.equal(jail.isAllowed(path.join(safeDir, 'other.txt')), false);
+      assert.equal(jail.isAllowed(path.join(altSafe, 'new.txt')), true);
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it('verifies revocation_epoch on policy tickets when minRevocationEpoch is provided', () => {
+    const { publicKey, privateKey } = generateKeyPairSync('ed25519');
+    const spkiDer = publicKey.export({ type: 'spki', format: 'der' });
+    const rawPubB64 = spkiDer.subarray(spkiDer.length - 32).toString('base64');
+
+    const ticket = signEd25519Ticket(
+      {
+        domain: 'files',
+        node_id: 'node-1',
+        revocation_epoch: 2,
+        exp: Math.floor(Date.now() / 1000) + 300,
+      },
+      privateKey,
+    );
+
+    assert.equal(
+      verifyPolicyTicket(ticket, rawPubB64, { expectedDomain: 'files', minRevocationEpoch: 2 }).ok,
+      true,
+    );
+    const revoked = verifyPolicyTicket(ticket, rawPubB64, { expectedDomain: 'files', minRevocationEpoch: 3 });
+    assert.equal(revoked.ok, false);
+    if (!revoked.ok) {
+      assert.equal(revoked.code, 'ticket/revoked');
+    }
   });
 });

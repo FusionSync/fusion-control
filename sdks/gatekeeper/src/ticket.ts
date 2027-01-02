@@ -33,6 +33,7 @@ export interface PolicyTicketClaims {
   readonly allow?: readonly string[];
   readonly deny?: readonly string[];
   readonly conditions?: PolicyTicketConditions;
+  readonly revocation_epoch?: number;
   readonly iat?: number;
   readonly nbf?: number;
   readonly exp: number;
@@ -47,6 +48,8 @@ export interface VerifyPolicyTicketOptions {
   readonly expectedDomain: string;
   /** Expected target node ID; if set, `claims.node_id` must match exactly. */
   readonly expectedNodeId?: string;
+  /** Minimum acceptable node revocation epoch; tickets with lower epoch are rejected as revoked. */
+  readonly minRevocationEpoch?: number;
   /** Current timestamp in milliseconds (defaults to `Date.now()`). */
   readonly nowMs?: number;
   /** Maximum tolerated clock skew in seconds (default: `30`). */
@@ -204,6 +207,17 @@ export function verifyPolicyTicket(
       code: 'ticket/wrong-node',
       reason: `Policy ticket node_id "${String(claims.node_id ?? '')}" does not match target node "${options.expectedNodeId}"`,
     };
+  }
+
+  if (options.minRevocationEpoch !== undefined) {
+    const ticketEpoch = typeof claims.revocation_epoch === 'number' ? claims.revocation_epoch : 0;
+    if (ticketEpoch < options.minRevocationEpoch) {
+      return {
+        ok: false,
+        code: 'ticket/revoked',
+        reason: `Policy ticket revocation_epoch ${ticketEpoch} is older than required epoch ${options.minRevocationEpoch}`,
+      };
+    }
   }
 
   return { ok: true, claims };
