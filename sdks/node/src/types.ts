@@ -587,6 +587,7 @@ export interface PolicyTicketClaims {
   owner_id: string;
   is_owner: boolean;
   revocation_epoch?: number;
+  subject_device_net_ids?: string[];
   session_id?: string;
   allow?: string[];
   deny?: string[];

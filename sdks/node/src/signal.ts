@@ -62,7 +62,10 @@ export interface WebSocketLike {
   removeEventListener(type: string, listener: (event: unknown) => void): void;
 }
 
-export type WebSocketConstructorLike = new (url: string) => WebSocketLike;
+export type WebSocketConstructorLike = new (
+  url: string,
+  protocols?: string | string[],
+) => WebSocketLike;
 
 export interface SignalClientTokenSource {
   readonly baseUrl: string;
@@ -90,11 +93,20 @@ export interface SignalClientOptions {
   readonly maxReconnectDelayMs?: number;
   /** Proactive reconnect window before channel JWT expiration in ms (default: `60000`). */
   readonly refreshBeforeExpiryMs?: number;
+  /** Keepalive heartbeat interval in ms (default: `25000`; set `0` to disable). */
+  readonly heartbeatIntervalMs?: number;
+  /**
+   * Authentication transport for `/v1/signal/ws` (default: `'subprotocol'` which sends
+   * `Sec-WebSocket-Protocol: token.<jwt>` to keep tokens out of URLs and proxy logs;
+   * set `'query'` only for legacy proxies that strip WebSocket subprotocols).
+   */
+  readonly tokenTransport?: 'subprotocol' | 'query';
   /** Optional WebSocket implementation override (defaults to `globalThis.WebSocket`). */
   readonly webSocketConstructor?: WebSocketConstructorLike;
 }
 
 const WS_OPEN = 1;
+const WS_CLOSE_POLICY_VIOLATION = 1008;
 
 function toWebSocketBase(httpUrl: string): string {
   const trimmed = httpUrl.trim().replace(/\/+$/, '');
@@ -111,6 +123,7 @@ function buildSignalWebSocketUrl(
   rawUrl: string,
   token: string,
   fallbackBaseUrl?: string,
+  includeQueryToken = false,
 ): string {
   let wsUrl = rawUrl.trim();
   if (!wsUrl) {
@@ -125,7 +138,9 @@ function buildSignalWebSocketUrl(
     wsUrl = toWebSocketBase(wsUrl);
   }
   const parsed = new URL(wsUrl);
-  parsed.searchParams.set('token', token);
+  if (includeQueryToken) {
+    parsed.searchParams.set('token', token);
+  }
   return parsed.toString();
 }
 
@@ -149,6 +164,8 @@ export class SignalClient {
   private readonly initialReconnectDelayMs: number;
   private readonly maxReconnectDelayMs: number;
   private readonly refreshBeforeExpiryMs: number;
+  private readonly heartbeatIntervalMs: number;
+  private readonly tokenTransport: 'subprotocol' | 'query';
 
   private readonly listeners = new Map<
     keyof SignalClientEventMap,
@@ -162,6 +179,7 @@ export class SignalClient {
   private reconnectAttempt = 0;
   private reconnectTimer: ReturnType<typeof setTimeout> | undefined;
   private refreshTimer: ReturnType<typeof setTimeout> | undefined;
+  private heartbeatTimer: ReturnType<typeof setInterval> | undefined;
   private pendingConnect: Promise<void> | null = null;
 
   constructor(options: SignalClientOptions) {
@@ -174,6 +192,8 @@ export class SignalClient {
     this.initialReconnectDelayMs = options.initialReconnectDelayMs ?? 500;
     this.maxReconnectDelayMs = options.maxReconnectDelayMs ?? 30_000;
     this.refreshBeforeExpiryMs = options.refreshBeforeExpiryMs ?? 60_000;
+    this.heartbeatIntervalMs = options.heartbeatIntervalMs ?? 25_000;
+    this.tokenTransport = options.tokenTransport ?? 'subprotocol';
   }
 
   get connected(): boolean {
@@ -277,6 +297,10 @@ export class SignalClient {
       clearTimeout(this.refreshTimer);
       this.refreshTimer = undefined;
     }
+    if (this.heartbeatTimer) {
+      clearInterval(this.heartbeatTimer);
+      this.heartbeatTimer = undefined;
+    }
   }
 
   private async fetchControlPlane(): Promise<MeshControlPlane> {
@@ -326,14 +350,20 @@ export class SignalClient {
     if (this.closed) return;
 
     const baseWsUrl = this.options.websocketUrl ?? cp.websocket_url;
-    const fullUrl = buildSignalWebSocketUrl(baseWsUrl, cp.token, this.options.client?.baseUrl);
+    const useQuery = this.tokenTransport === 'query';
+    const fullUrl = buildSignalWebSocketUrl(
+      baseWsUrl,
+      cp.token,
+      this.options.client?.baseUrl,
+      useQuery,
+    );
     const WSCtor = this.resolveWebSocketCtor();
 
     await new Promise<void>((resolve, reject) => {
       let opened = false;
       let settled = false;
 
-      const ws = new WSCtor(fullUrl);
+      const ws = useQuery ? new WSCtor(fullUrl) : new WSCtor(fullUrl, [`token.${cp.token}`]);
       this.ws = ws;
 
       const onOpen = () => {
@@ -352,6 +382,7 @@ export class SignalClient {
         opened = true;
         this.reconnectAttempt = 0;
         this.scheduleTokenRefresh(cp.expires_at, ws);
+        this.startHeartbeat(ws);
         this.emit('open');
         if (!settled) {
           settled = true;
@@ -416,8 +447,18 @@ export class SignalClient {
             clearTimeout(this.refreshTimer);
             this.refreshTimer = undefined;
           }
+          if (this.heartbeatTimer) {
+            clearInterval(this.heartbeatTimer);
+            this.heartbeatTimer = undefined;
+          }
+          // Close code 1008 (Policy Violation: node archived or user disabled) is terminal:
+          // do NOT auto-reconnect in a loop.
+          if (code === WS_CLOSE_POLICY_VIOLATION) {
+            this.closed = true;
+            this.started = false;
+          }
           this.emit('close', { code, reason });
-          if (!this.closed && this.started && this.reconnectEnabled) {
+          if (!this.closed && this.started && this.reconnectEnabled && code !== WS_CLOSE_POLICY_VIOLATION) {
             this.scheduleReconnect();
           }
         }
@@ -460,6 +501,30 @@ export class SignalClient {
       }
     }, delayMs);
     this.refreshTimer.unref?.();
+  }
+
+  private startHeartbeat(ws: WebSocketLike): void {
+    if (this.heartbeatTimer) {
+      clearInterval(this.heartbeatTimer);
+      this.heartbeatTimer = undefined;
+    }
+    if (this.heartbeatIntervalMs <= 0) return;
+
+    this.heartbeatTimer = setInterval(() => {
+      if (this.closed || this.ws !== ws || ws.readyState !== WS_OPEN) {
+        if (this.heartbeatTimer) {
+          clearInterval(this.heartbeatTimer);
+          this.heartbeatTimer = undefined;
+        }
+        return;
+      }
+      try {
+        ws.send(JSON.stringify({ kind: 'ping', ts: Date.now() }));
+      } catch {
+        // Ignore send errors; close event will handle reconnection.
+      }
+    }, this.heartbeatIntervalMs);
+    this.heartbeatTimer.unref?.();
   }
 
   private scheduleReconnect(): void {

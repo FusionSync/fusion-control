@@ -78,6 +78,8 @@ export interface ActiveChannelHandle {
   readonly action?: string;
   readonly epoch: number;
   readonly maxConnections?: number;
+  /** Optional ticket expiration timestamp in epoch milliseconds; auto-aborts on expiry. */
+  readonly expiresAtMs?: number;
   /** Immediately aborts/destroys the underlying long-lived stream/socket. */
   readonly abort: (reason?: string) => void;
 }
@@ -161,6 +163,7 @@ export class ChannelTicketGuard {
   private readonly nowMs: () => number;
   private localEpoch: number;
   private readonly activeChannels = new Map<string, ActiveChannelHandle>();
+  private readonly expiryTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
   constructor(options: ChannelTicketGuardOptions) {
     this.publicKeySource = options.publicKey;
@@ -333,13 +336,48 @@ export class ChannelTicketGuard {
       }
     }
 
+    let expiryTimer: ReturnType<typeof setTimeout> | undefined;
+    if (typeof handle.expiresAtMs === 'number' && Number.isFinite(handle.expiresAtMs)) {
+      const remainingMs = handle.expiresAtMs - this.nowMs();
+      if (remainingMs <= 0) {
+        return {
+          ok: false,
+          code: 'channel/revoked',
+          reason: 'Channel ticket has already expired',
+        };
+      }
+      // Cap single setTimeout delay to signed 32-bit int max (~24.8 days)
+      const delayMs = Math.min(remainingMs, 2_147_483_647);
+      expiryTimer = setTimeout(() => {
+        this.expiryTimers.delete(handle.channelId);
+        if (this.activeChannels.get(handle.channelId) === handle) {
+          this.activeChannels.delete(handle.channelId);
+          try {
+            handle.abort('ticket_expired');
+          } catch {
+            // Isolate abort failures
+          }
+        }
+      }, delayMs);
+      expiryTimer.unref?.();
+    }
+
     this.activeChannels.set(handle.channelId, handle);
+    if (expiryTimer) {
+      this.expiryTimers.set(handle.channelId, expiryTimer);
+    }
+
     let removed = false;
     return {
       ok: true,
       unregister: () => {
         if (removed) return;
         removed = true;
+        const t = this.expiryTimers.get(handle.channelId);
+        if (t && t === expiryTimer) {
+          clearTimeout(t);
+          this.expiryTimers.delete(handle.channelId);
+        }
         if (this.activeChannels.get(handle.channelId) === handle) {
           this.activeChannels.delete(handle.channelId);
         }
@@ -348,6 +386,11 @@ export class ChannelTicketGuard {
   }
 
   unregisterChannel(channelId: string): boolean {
+    const t = this.expiryTimers.get(channelId);
+    if (t) {
+      clearTimeout(t);
+      this.expiryTimers.delete(channelId);
+    }
     return this.activeChannels.delete(channelId);
   }
 
@@ -394,6 +437,11 @@ export class ChannelTicketGuard {
     const reason = criteria.reason ?? 'policy_revoked';
     const revokedIds: string[] = [];
     for (const ch of toAbort) {
+      const t = this.expiryTimers.get(ch.channelId);
+      if (t) {
+        clearTimeout(t);
+        this.expiryTimers.delete(ch.channelId);
+      }
       this.activeChannels.delete(ch.channelId);
       revokedIds.push(ch.channelId);
       try {

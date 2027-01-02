@@ -238,6 +238,7 @@ func New(ctx context.Context, cfg Config, opts ...Option) (*Server, error) {
 	// Wire real-time user-disable enforcement & WS upgrade/presence hooks.
 	authSvc.OnUserDisabled(func(dctx context.Context, userID uuid.UUID) {
 		meshSvc.DisconnectUserNodes(dctx, userID, websocket.ClosePolicyViolation)
+		meshSvc.RevokeUserAccess(dctx, userID)
 	})
 	sigHub.SetVerifier(meshSvc.VerifyWSConnection)
 	sigHub.OnConnect(func(nodeID uuid.UUID) {

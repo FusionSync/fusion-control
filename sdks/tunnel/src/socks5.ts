@@ -13,6 +13,7 @@
  * supports instant active-stream abort upon `ChannelTicketGuard.revoke(...)`.
  */
 
+import { createHash, timingSafeEqual } from 'node:crypto';
 import net from 'node:net';
 
 import {
@@ -354,6 +355,10 @@ export async function handleSocks5Channel(
     action: 'tunnel:socks5',
     epoch: admit.epoch,
     maxConnections: admit.maxConnections,
+    expiresAtMs:
+      typeof admit.claims.exp === 'number' && Number.isFinite(admit.claims.exp)
+        ? admit.claims.exp * 1000
+        : undefined,
     abort: (reason) => {
       abortCtrl.abort(reason ?? 'policy_revoked');
       try {
@@ -443,6 +448,12 @@ export async function handleSocks5Channel(
   }
 }
 
+function constantTimeStringEqual(a: string, b: string): boolean {
+  const hashA = createHash('sha256').update(a, 'utf8').digest();
+  const hashB = createHash('sha256').update(b, 'utf8').digest();
+  return timingSafeEqual(hashA, hashB);
+}
+
 async function verifyLocalSocks5Auth(
   auth: Socks5LocalAuth,
   username: string,
@@ -451,7 +462,9 @@ async function verifyLocalSocks5Auth(
   if (typeof auth === 'function') {
     return Boolean(await auth(username, password));
   }
-  return username === auth.username && password === auth.password;
+  const userOk = constantTimeStringEqual(username, auth.username);
+  const passOk = constantTimeStringEqual(password, auth.password);
+  return userOk && passOk;
 }
 
 /**

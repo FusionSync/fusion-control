@@ -26,6 +26,10 @@ func (s *Server) handleListPolicies(c *gin.Context) {
 	subjectID := strings.TrimSpace(c.Query("subject_id"))
 	if subjectID == "" {
 		if extID := firstNonEmpty(c.Query("subject_external_id"), c.Query("subjectExternalId")); extID != "" {
+			if !p.IsAdmin() {
+				writeLocalizedErr(c, http.StatusForbidden, "forbidden", "err.admin_required", nil, "admin role required to resolve users by external ID")
+				return
+			}
 			authProv := firstNonEmpty(c.Query("auth_provider"), c.Query("authProvider"))
 			u, err := s.deps.Auth.ResolveDelegatedUser(c.Request.Context(), "", extID, authProv)
 			if err != nil {
@@ -96,6 +100,10 @@ func (s *Server) handleUpsertPolicy(c *gin.Context) {
 		extID := firstNonEmpty(req.SubjectExternalID, req.SubjectExternalIDSnake)
 		if extID == "" {
 			writeErr(c, http.StatusBadRequest, "validation_error", "subjectId or subjectExternalId is required")
+			return
+		}
+		if !p.IsAdmin() {
+			writeLocalizedErr(c, http.StatusForbidden, "forbidden", "err.admin_required", nil, "admin role required to resolve users by external ID")
 			return
 		}
 		authProv := firstNonEmpty(req.AuthProvider, req.AuthProviderSnake)

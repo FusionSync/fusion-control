@@ -27,7 +27,11 @@ export const DEFAULT_LOOPBACK_CIDRS: readonly string[] = Object.freeze([
 
 export const DEFAULT_BLOCKED_CIDRS: readonly string[] = Object.freeze([
   '169.254.0.0/16',       // IPv4 link-local & cloud metadata (AWS/GCP/Azure IMDS)
+  '100.100.100.200/32',   // Cloud metadata service (alternate provider IMDS)
   'fe80::/10',            // IPv6 link-local
+  'fd00:ec2::254/128',    // AWS EC2 IPv6 IMDS
+  '64:ff9b::/96',         // NAT64 well-known prefix (RFC 6052)
+  '::169.254.169.254/128', // IPv4-compatible IPv6 metadata address
   '0.0.0.0/8',            // IPv4 "this network" / unspecified
   '::/128',               // IPv6 unspecified
   '224.0.0.0/4',          // IPv4 multicast

@@ -504,3 +504,73 @@ test('covers webhook CRUD APIs and HMACWebhookVerifier across all core event typ
     (err) => err instanceof WebhookVerificationError && err.code === 'timestamp_skew',
   );
 });
+
+test('SignalClient uses Sec-WebSocket-Protocol token.<jwt>, stops reconnect on 1008, and sends heartbeats', async () => {
+  const { SignalClient } = await import('../dist/index.js');
+
+  const sockets = [];
+  class MockWebSocket {
+    constructor(url, protocols) {
+      this.url = url;
+      this.protocols = protocols;
+      this.readyState = 0;
+      this.sent = [];
+      this.listeners = new Map();
+      sockets.push(this);
+      queueMicrotask(() => {
+        this.readyState = 1;
+        this.dispatch('open', {});
+      });
+    }
+    addEventListener(type, fn) {
+      if (!this.listeners.has(type)) this.listeners.set(type, new Set());
+      this.listeners.get(type).add(fn);
+    }
+    removeEventListener(type, fn) {
+      this.listeners.get(type)?.delete(fn);
+    }
+    dispatch(type, ev) {
+      for (const fn of [...(this.listeners.get(type) ?? [])]) fn(ev);
+    }
+    send(data) {
+      this.sent.push(data);
+    }
+    close(code = 1000, reason = '') {
+      this.readyState = 3;
+      this.dispatch('close', { code, reason });
+    }
+  }
+
+  let fetchCalls = 0;
+  const sig = new SignalClient({
+    getChannelToken: async () => {
+      fetchCalls += 1;
+      return {
+        websocket_url: 'ws://127.0.0.1:8080/v1/signal/ws',
+        token: 'jwt-channel-secret',
+        expires_at: new Date(Date.now() + 3600_000).toISOString(),
+      };
+    },
+    webSocketConstructor: MockWebSocket,
+    initialReconnectDelayMs: 20,
+    maxReconnectDelayMs: 40,
+    heartbeatIntervalMs: 30,
+  });
+
+  await sig.connect();
+  assert.equal(sockets.length, 1);
+  // Must NOT put token in URL query string by default; must pass Sec-WebSocket-Protocol token.<jwt>
+  assert.equal(sockets[0].url, 'ws://127.0.0.1:8080/v1/signal/ws');
+  assert.deepEqual(sockets[0].protocols, ['token.jwt-channel-secret']);
+
+  // Wait briefly for at least 1 heartbeat ping frame
+  await new Promise((r) => setTimeout(r, 75));
+  assert.ok(sockets[0].sent.length >= 1, 'expected heartbeat frame to be sent');
+
+  // Server closes with 1008 (Policy Violation) -> MUST NOT auto-reconnect!
+  sockets[0].close(1008, 'node_archived');
+  await new Promise((r) => setTimeout(r, 100));
+  assert.equal(sockets.length, 1, 'SignalClient must NOT auto-reconnect after close code 1008');
+  assert.equal(fetchCalls, 1);
+  sig.close();
+});

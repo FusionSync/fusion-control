@@ -21,6 +21,12 @@ type PairingStore interface {
 	TakePairingCode(ctx context.Context, code string) ([]byte, bool, error)
 }
 
+// ChallengeStore abstracts short-lived single-use DeviceNet challenge nonce storage.
+type ChallengeStore interface {
+	SetChallenge(ctx context.Context, key string, value []byte, ttl time.Duration) error
+	TakeChallenge(ctx context.Context, key string) ([]byte, bool, error)
+}
+
 type memPresenceEntry struct {
 	state     PresenceState
 	expiresAt time.Time
@@ -31,13 +37,14 @@ type memPairEntry struct {
 	expiresAt time.Time
 }
 
-// MemoryPresence provides an in-memory PresenceStore and PairingStore for
+// MemoryPresence provides an in-memory PresenceStore, PairingStore, and ChallengeStore for
 // single-node standalone dev and unit tests.
 type MemoryPresence struct {
-	clk   clock.Clock
-	mu    sync.Mutex
-	items map[string]memPresenceEntry
-	pairs map[string]memPairEntry
+	clk        clock.Clock
+	mu         sync.Mutex
+	items      map[string]memPresenceEntry
+	pairs      map[string]memPairEntry
+	challenges map[string]memPairEntry
 }
 
 // NewMemoryPresence creates a MemoryPresence store.
@@ -46,9 +53,10 @@ func NewMemoryPresence(clk clock.Clock) *MemoryPresence {
 		clk = clock.Real()
 	}
 	return &MemoryPresence{
-		clk:   clk,
-		items: make(map[string]memPresenceEntry),
-		pairs: make(map[string]memPairEntry),
+		clk:        clk,
+		items:      make(map[string]memPresenceEntry),
+		pairs:      make(map[string]memPairEntry),
+		challenges: make(map[string]memPairEntry),
 	}
 }
 
@@ -104,6 +112,40 @@ func (m *MemoryPresence) TakePairingCode(_ context.Context, code string) ([]byte
 		return nil, false, nil
 	}
 	delete(m.pairs, code)
+	if !now.Before(entry.expiresAt) {
+		return nil, false, nil
+	}
+	return entry.value, true, nil
+}
+
+func (m *MemoryPresence) SetChallenge(_ context.Context, key string, value []byte, ttl time.Duration) error {
+	if ttl <= 0 {
+		ttl = 2 * time.Minute
+	}
+	now := m.clk.Now().UTC()
+	m.mu.Lock()
+	for k, v := range m.challenges {
+		if !now.Before(v.expiresAt) {
+			delete(m.challenges, k)
+		}
+	}
+	m.challenges[key] = memPairEntry{
+		value:     append([]byte(nil), value...),
+		expiresAt: now.Add(ttl),
+	}
+	m.mu.Unlock()
+	return nil
+}
+
+func (m *MemoryPresence) TakeChallenge(_ context.Context, key string) ([]byte, bool, error) {
+	now := m.clk.Now().UTC()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	entry, ok := m.challenges[key]
+	if !ok {
+		return nil, false, nil
+	}
+	delete(m.challenges, key)
 	if !now.Before(entry.expiresAt) {
 		return nil, false, nil
 	}

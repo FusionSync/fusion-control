@@ -68,11 +68,15 @@ const tunnelServer = registerTunnelHandlers(deviceNetwork, {
 Expose a remote loopback service (for example, SSH on `:22`, VNC on `:5900`, or an internal HTTP service on `:8080`) on a local port:
 
 ```ts
+import { FusionControlClient } from '@fusionsync/control-sdk';
 import { createTcpForwardListener } from '@fusionsync/tunnel';
+
+const control = new FusionControlClient({ baseUrl: controlUrl, token: userToken });
 
 const listener = await createTcpForwardListener(deviceNetwork, {
   peerId: remotePeerId,
-  getTicket: () => fetchTunnelPolicyTicket(remoteNodeId),
+  getTicket: async () =>
+    (await control.policy.issueTicket({ nodeId: remoteNodeId, domain: 'tunnel' })).ticket,
   listenHost: '127.0.0.1',
   listenPort: 18080,
   targetHost: '127.0.0.1',
@@ -90,11 +94,15 @@ await listener.close();
 Start a local SOCKS5 proxy supporting IPv4, IPv6, and remote-resolved domain names (with optional RFC 1929 local username/password authentication):
 
 ```ts
+import { FusionControlClient } from '@fusionsync/control-sdk';
 import { createSocks5ProxyListener } from '@fusionsync/tunnel';
+
+const control = new FusionControlClient({ baseUrl: controlUrl, token: userToken });
 
 const socks5 = await createSocks5ProxyListener(deviceNetwork, {
   peerId: remotePeerId,
-  getTicket: () => fetchTunnelPolicyTicket(remoteNodeId),
+  getTicket: async () =>
+    (await control.policy.issueTicket({ nodeId: remoteNodeId, domain: 'tunnel' })).ticket,
   listenHost: '127.0.0.1',
   listenPort: 1080,
 });

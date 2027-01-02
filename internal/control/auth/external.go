@@ -112,9 +112,7 @@ func newExternalVerifier(cfg ExternalConfig, clk clock.Clock) *externalVerifier 
 	if cfg.ClaimEmail == "" {
 		cfg.ClaimEmail = "email"
 	}
-	if cfg.ClaimRole == "" {
-		cfg.ClaimRole = "role"
-	}
+	cfg.ClaimRole = strings.TrimSpace(cfg.ClaimRole)
 	timeout := cfg.HTTPTimeout
 	if timeout <= 0 {
 		timeout = 10 * time.Second
@@ -187,6 +185,16 @@ func (s *Service) ExchangeExternalToken(ctx context.Context, externalToken strin
 		provider = "external"
 	}
 
+	// Reject disabled external users BEFORE upserting so a disabled account cannot
+	// mutate display_name, username, or extra metadata in the database.
+	if existing, gerr := s.GetExternalUser(ctx, provider, ident.ExternalID); gerr == nil {
+		if existing.Status != store.UserStatusActive {
+			return SessionBundle{}, ErrUserDisabled
+		}
+	} else if !errors.Is(gerr, ErrUserNotFound) {
+		return SessionBundle{}, gerr
+	}
+
 	// Pass empty status so a disabled external user NEVER self-reactivates on token exchange.
 	u, err := s.UpsertExternalUser(
 		ctx,
@@ -209,13 +217,16 @@ func (s *Service) ExchangeExternalToken(ctx context.Context, externalToken strin
 }
 
 func (v *externalVerifier) verifyJWKS(ctx context.Context, tokenStr string) (externalIdentity, error) {
+	issuer := strings.TrimSpace(v.cfg.Issuer)
+	if issuer == "" {
+		return externalIdentity{}, fmt.Errorf("%w: issuer is required in jwks mode", ErrExternalAuthFailed)
+	}
 	claims := jwt.MapClaims{}
 	opts := []jwt.ParserOption{
 		jwt.WithValidMethods([]string{"RS256", "ES256", "EdDSA"}),
+		jwt.WithExpirationRequired(),
+		jwt.WithIssuer(issuer),
 		jwt.WithTimeFunc(func() time.Time { return v.clk.Now().UTC() }),
-	}
-	if v.cfg.Issuer != "" {
-		opts = append(opts, jwt.WithIssuer(v.cfg.Issuer))
 	}
 	if v.cfg.Audience != "" {
 		opts = append(opts, jwt.WithAudience(v.cfg.Audience))
@@ -249,14 +260,21 @@ func (v *externalVerifier) verifyJWKS(ctx context.Context, tokenStr string) (ext
 		return externalIdentity{}, fmt.Errorf("%w: %v", ErrExternalAuthFailed, err)
 	}
 
-	sub := claimString(claims, v.cfg.ClaimSub, "sub")
+	subKey := strings.TrimSpace(v.cfg.ClaimSub)
+	if subKey == "" {
+		subKey = "sub"
+	}
+	sub := claimString(claims, subKey)
 	if sub == "" {
 		return externalIdentity{}, fmt.Errorf("%w: missing subject claim", ErrExternalAuthFailed)
 	}
 	username := claimString(claims, v.cfg.ClaimUsername, "preferred_username", "username")
 	name := claimString(claims, v.cfg.ClaimName, "name")
 	email := claimString(claims, v.cfg.ClaimEmail, "email")
-	role := claimString(claims, v.cfg.ClaimRole, "role")
+	var role string
+	if roleKey := strings.TrimSpace(v.cfg.ClaimRole); roleKey != "" {
+		role = claimString(claims, roleKey)
+	}
 
 	return externalIdentity{
 		Provider:    v.cfg.Provider,
@@ -482,13 +500,21 @@ func (v *externalVerifier) verifyIntrospect(ctx context.Context, tokenStr string
 	if prov == "" {
 		prov = v.cfg.Provider
 	}
+	var rawFields map[string]any
+	_ = json.Unmarshal(raw, &rawFields)
+	var role string
+	if roleKey := strings.TrimSpace(v.cfg.ClaimRole); roleKey != "" {
+		if rv, ok := rawFields[roleKey].(string); ok {
+			role = strings.TrimSpace(rv)
+		}
+	}
 	return externalIdentity{
 		Provider:    prov,
 		ExternalID:  extID,
 		Username:    strings.TrimSpace(out.Username),
 		DisplayName: display,
 		Email:       strings.TrimSpace(out.Email),
-		Role:        strings.TrimSpace(out.Role),
+		Role:        role,
 	}, nil
 }
 

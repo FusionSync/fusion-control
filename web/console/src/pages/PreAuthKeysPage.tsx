@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActionIcon,
   Alert,
@@ -18,16 +18,21 @@ import {
   Title,
   Tooltip,
 } from '@mantine/core';
+import { modals } from '@mantine/modals';
 import { notifications } from '@mantine/notifications';
 import { AlertCircle, Check, Copy, KeyRound, Plus, RefreshCw, Trash2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { api } from '../api';
-import type { PreAuthKeyView } from '../types';
-import { formatDateTime, getErrorMessage } from '../utils/format';
+import { useAuth } from '../auth';
+import type { PreAuthKeyView, UserView } from '../types';
+import { formatDateTime, getErrorMessage, shortId } from '../utils/format';
 
 export function PreAuthKeysPage() {
   const { t } = useTranslation();
+  const { user } = useAuth();
+  const isAdmin = user?.platformRole === 'admin';
   const [keys, setKeys] = useState<PreAuthKeyView[]>([]);
+  const [users, setUsers] = useState<UserView[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -43,14 +48,38 @@ export function PreAuthKeysPage() {
     setLoading(true);
     setError(null);
     try {
-      const list = await api.listPreAuthKeys();
+      const [list, usersList] = await Promise.all([
+        api.listPreAuthKeys(),
+        isAdmin ? api.listUsers() : Promise.resolve([]),
+      ]);
       setKeys(list);
+      setUsers(usersList);
     } catch (err) {
       setError(getErrorMessage(err));
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [isAdmin]);
+
+  const userMap = useMemo(() => {
+    const map = new Map<string, UserView>();
+    for (const u of users) map.set(u.id, u);
+    return map;
+  }, [users]);
+
+  const formatOwner = useCallback(
+    (userId: string) => {
+      if (user && userId === user.id) {
+        return user.displayName || user.username || t('common.you');
+      }
+      const found = userMap.get(userId);
+      if (found) {
+        return found.displayName || found.username || found.authSubject;
+      }
+      return shortId(userId);
+    },
+    [user, userMap, t],
+  );
 
   useEffect(() => {
     void loadKeys();
@@ -83,25 +112,47 @@ export function PreAuthKeysPage() {
     }
   };
 
-  const handleRevoke = async (item: PreAuthKeyView) => {
-    try {
-      await api.revokePreAuthKey(item.id);
-      notifications.show({
-        title: t('preauthKeys.toastRevoked'),
-        message: t('preauthKeys.toastRevokedMsg', { prefix: item.prefix }),
-        color: 'teal',
-      });
-      await loadKeys();
-    } catch (err) {
-      notifications.show({
-        title: t('preauthKeys.toastRevokeFailed'),
-        message: getErrorMessage(err),
-        color: 'red',
-      });
-    }
+  const confirmRevoke = (item: PreAuthKeyView) => {
+    modals.openConfirmModal({
+      title: t('preauthKeys.revokeConfirmTitle'),
+      children: (
+        <Text size="sm" c="#334155">
+          {t('preauthKeys.revokeConfirmBody', {
+            label: item.label || item.prefix,
+            prefix: item.prefix,
+          })}
+        </Text>
+      ),
+      labels: { confirm: t('preauthKeys.revokeConfirmButton'), cancel: t('common.cancel') },
+      confirmProps: { color: 'red' },
+      onConfirm: async () => {
+        try {
+          await api.revokePreAuthKey(item.id);
+          notifications.show({
+            title: t('preauthKeys.toastRevoked'),
+            message: t('preauthKeys.toastRevokedMsg', { prefix: item.prefix }),
+            color: 'teal',
+          });
+          await loadKeys();
+        } catch (err) {
+          notifications.show({
+            title: t('preauthKeys.toastRevokeFailed'),
+            message: getErrorMessage(err),
+            color: 'red',
+          });
+        }
+      },
+    });
   };
 
   const renderStatus = (item: PreAuthKeyView) => {
+    if (!item.reusable && item.used_count > 0) {
+      return (
+        <Badge size="xs" color="blue" variant="light">
+          {t('preauthKeys.statusUsed')}
+        </Badge>
+      );
+    }
     if (item.revoked_at) {
       return (
         <Badge size="xs" color="gray" variant="light">
@@ -193,6 +244,7 @@ export function PreAuthKeysPage() {
           <Table.Thead bg="#f8fafc">
             <Table.Tr>
               <Table.Th>{t('preauthKeys.colLabel')}</Table.Th>
+              {isAdmin && <Table.Th>{t('preauthKeys.colOwner')}</Table.Th>}
               <Table.Th>{t('preauthKeys.colPrefix')}</Table.Th>
               <Table.Th>{t('preauthKeys.colMode')}</Table.Th>
               <Table.Th>{t('preauthKeys.colUsed')}</Table.Th>
@@ -205,7 +257,7 @@ export function PreAuthKeysPage() {
           <Table.Tbody>
             {keys.length === 0 ? (
               <Table.Tr>
-                <Table.Td colSpan={8}>
+                <Table.Td colSpan={isAdmin ? 9 : 8}>
                   <Text size="xs" c="#64748b" ta="center" py="md">
                     {t('preauthKeys.empty')}
                   </Text>
@@ -219,6 +271,13 @@ export function PreAuthKeysPage() {
                       {item.label || t('common.none')}
                     </Text>
                   </Table.Td>
+                  {isAdmin && (
+                    <Table.Td>
+                      <Text size="xs" c="#334155">
+                        {formatOwner(item.user_id)}
+                      </Text>
+                    </Table.Td>
+                  )}
                   <Table.Td>
                     <Code fz="xs">{item.prefix}...</Code>
                   </Table.Td>
@@ -248,7 +307,7 @@ export function PreAuthKeysPage() {
                           size="sm"
                           variant="subtle"
                           color="red"
-                          onClick={() => void handleRevoke(item)}
+                          onClick={() => confirmRevoke(item)}
                         >
                           <Trash2 size={14} />
                         </ActionIcon>

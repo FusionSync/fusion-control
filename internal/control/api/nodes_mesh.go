@@ -3,6 +3,7 @@ package api
 import (
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 	"time"
@@ -123,6 +124,10 @@ func (s *Server) handleUpdateNode(c *gin.Context) {
 		Extra:             req.Extra,
 	})
 	if err != nil {
+		if errors.Is(err, mesh.ErrNodeArchived) {
+			writeLocalizedErr(c, http.StatusConflict, "node_archived", "err.node_archived", nil, err.Error())
+			return
+		}
 		mapDomainErr(c, err)
 		return
 	}
@@ -153,6 +158,10 @@ func (s *Server) handleUpdateNodeAccess(c *gin.Context) {
 	}
 	view, err := s.deps.Mesh.SetNodeRemoteAccess(c.Request.Context(), p, id, *allow)
 	if err != nil {
+		if errors.Is(err, mesh.ErrNodeArchived) {
+			writeLocalizedErr(c, http.StatusConflict, "node_archived", "err.node_archived", nil, err.Error())
+			return
+		}
 		mapDomainErr(c, err)
 		return
 	}

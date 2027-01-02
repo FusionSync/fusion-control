@@ -427,6 +427,28 @@ func TestComputeModuleEndToEndLifecycleWakeAndArchive(t *testing.T) {
 	}
 	exec1.mu.Unlock()
 
+	// Register caller's desktop node before signaling the suspended slot node.
+	deskPub, deskPriv, _ := ed25519.GenerateKey(rand.Reader)
+	deskSum := sha256.Sum256(deskPub)
+	deskDNID := "dn_" + hex.EncodeToString(deskSum[:])[:32]
+	st, deskCh, _ := doReq(t, http.MethodPost, ts.URL+"/v1/mesh/devicenet/challenge", tok, "en", map[string]any{})
+	if st != http.StatusOK {
+		t.Fatalf("desktop challenge failed: %d", st)
+	}
+	deskNonce, _ := base64.StdEncoding.DecodeString(deskCh["nonce"].(string))
+	deskSig := ed25519.Sign(deskPriv, deskNonce)
+	st, deskReg, _ := doReq(t, http.MethodPost, ts.URL+"/v1/mesh/devicenet/register", tok, "en", map[string]any{
+		"terminal_id":   "desktop-1",
+		"device_net_id": deskDNID,
+		"public_key":    base64.StdEncoding.EncodeToString(deskPub),
+		"nonce":         deskCh["nonce"].(string),
+		"signature":     base64.StdEncoding.EncodeToString(deskSig),
+		"boot_id":       "desk-boot-1",
+	})
+	if st != http.StatusOK {
+		t.Fatalf("desktop register failed: %d %v", st, deskReg)
+	}
+
 	st, sigResp, _ := doReq(t, http.MethodPost, ts.URL+"/v1/mesh/devicenet/signal", tok, "en", map[string]any{
 		"from_terminal_id": "desktop-1",
 		"to_terminal_id":   instID,

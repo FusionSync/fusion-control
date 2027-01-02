@@ -91,12 +91,16 @@ try {
 ## Resource Coverage
 
 - `client.healthz()`, `client.readyz()`, `client.listConsoleModules()`
-- `client.auth`: `setupStatus`, `setup`, `login`, `me`, `changePassword`
-- `client.users`: `list`, `create`, `get`, `update`, `resetPassword`, `upsertExternal`
-- `client.nodes`: `list`, `get`, `update`, `archive`, `startPairing`, `exchangePairing`
-- `client.relays`: `list`, `create`, `update`, `delete`
-- `client.connections`: `list`, `report`
-- `client.policies`: `list`, `create`, `update`, `delete`, `listCapabilities`, `registerCapability`, `issueTicket`
+- `client.auth`: `setupStatus`, `setup`, `login`, `refresh`, `logout`, `me`, `changePassword`, `startDeviceAuth`, `pollDeviceAuth`, `approveDeviceAuth`, `createPreAuthKey`, `listPreAuthKeys`, `revokePreAuthKey`, `exchangePreAuthKey`, `exchangeExternalToken`
+- `client.users`: `list`, `create`, `get`, `update`, `resetPassword`, `getExternal`, `upsertExternal`
+- `client.nodes`: `list`, `get`, `update`, `setRemoteAccess`, `archive`, `startPairing`, `exchangePairing`, `meshChallenge`, `meshRegister`, `meshEndpoints`, `meshReady`, `meshToken`, `meshIceServers`, `meshDevices`, `meshSignal`, `meshClose`, `meshAuditReport`
+- `client.relays`: `list`, `create`, `update`, `delete`, `probe`
+- `client.connections`: `list`, `summary`, `report`
+- `client.policies`: `list`, `create`, `update`, `delete`, `listCapabilities`, `registerCapability`, `getPublicKey`, `issueTicket`
+- `client.webhooks`: `list`, `create`, `update`, `delete`, `test`, `listDeliveries`
+- `client.instances` & `client.hosts`: optional compute module APIs (when `FUSION_MODULE_COMPUTE=true`)
+- `SignalClient`: auto-reconnecting `/v1/signal/ws` client (`Sec-WebSocket-Protocol: token.<jwt>`, heartbeats, stops reconnect on close code `1008`, typed `policy.revoked` and `node.access_changed` events)
+- `HMACWebhookVerifier`: constant-time HMAC-SHA256 webhook signature and timestamp skew verification
 
 ## Verification Commands
 

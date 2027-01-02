@@ -290,3 +290,92 @@ func (s *Service) grantedPoliciesForPeer(ctx context.Context, subjectID, nodeID 
 	}
 	return out
 }
+
+// RevokeUserAccess finds all active target nodes where userID holds cross-user policy
+// grants (including wildcard resource/subject rules), atomically bumps each target node's
+// revocation_epoch, and broadcasts a real-time `policy.revoked` (`reason: "user_disabled"`)
+// signal so active guest tickets on other users' nodes terminate immediately.
+func (s *Service) RevokeUserAccess(ctx context.Context, userID uuid.UUID) int {
+	if userID == uuid.Nil {
+		return 0
+	}
+	now := s.clk.Now().UTC()
+
+	var rules []store.PolicyRule
+	if err := s.db.WithContext(ctx).
+		Where("effect = ?", store.PolicyEffectAllow).
+		Where("(subject_type = ? AND subject_id = ?) OR (subject_type = ? AND subject_id = '*')",
+			store.PolicySubjectUser, userID.String(), store.PolicySubjectAny).
+		Where("expires_at IS NULL OR expires_at > ?", now).
+		Find(&rules).Error; err != nil || len(rules) == 0 {
+		return 0
+	}
+
+	allActiveTargets := false
+	targetIDSet := make(map[uuid.UUID]struct{})
+	for _, r := range rules {
+		if r.ResourceType == store.PolicyResourceAny || r.ResourceID == "*" {
+			allActiveTargets = true
+			break
+		}
+		if r.ResourceType == store.PolicyResourceNode {
+			if nid, err := uuid.Parse(strings.TrimSpace(r.ResourceID)); err == nil {
+				targetIDSet[nid] = struct{}{}
+			}
+		}
+	}
+
+	var targets []store.Node
+	if allActiveTargets {
+		if err := s.db.WithContext(ctx).
+			Where("status = ? AND owner_id <> ?", store.NodeStatusActive, userID).
+			Find(&targets).Error; err != nil {
+			return 0
+		}
+	} else if len(targetIDSet) > 0 {
+		ids := make([]uuid.UUID, 0, len(targetIDSet))
+		for id := range targetIDSet {
+			ids = append(ids, id)
+		}
+		if err := s.db.WithContext(ctx).
+			Where("id IN ? AND status = ? AND owner_id <> ?", ids, store.NodeStatusActive, userID).
+			Find(&targets).Error; err != nil {
+			return 0
+		}
+	}
+	if len(targets) == 0 {
+		return 0
+	}
+
+	revokedNodes := 0
+	for _, tn := range targets {
+		newEpoch, err := s.BumpNodeRevocationEpoch(ctx, tn.ID)
+		if err != nil {
+			continue
+		}
+		revokedNodes++
+		if s.hub == nil {
+			continue
+		}
+		payload, _ := json.Marshal(map[string]any{
+			"event":            SignalKindPolicyRevoked,
+			"reason":           "user_disabled",
+			"domain":           "*",
+			"subject_type":     store.PolicySubjectUser,
+			"subject_id":       userID.String(),
+			"resource_type":    store.PolicyResourceNode,
+			"resource_id":      tn.ID.String(),
+			"node_id":          tn.ID.String(),
+			"device_net_id":    tn.DeviceNetID,
+			"revocation_epoch": newEpoch,
+		})
+		_ = s.hub.Publish(ctx, tn.ID, signal.Envelope{
+			From:      "control-plane",
+			To:        tn.ID.String(),
+			Kind:      SignalKindPolicyRevoked,
+			Payload:   payload,
+			CreatedAt: now,
+		})
+	}
+	return revokedNodes
+}

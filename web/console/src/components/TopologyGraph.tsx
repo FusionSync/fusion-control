@@ -164,10 +164,25 @@ export function TopologyGraph({
       });
     });
 
-    // Draw clean, static straight edges with path kind + RTT labels.
+    // Draw clean, static straight edges with localized path kind + RTT labels.
+    const friendlyPathLabel = (kind: string) => {
+      switch (kind) {
+        case 'lan':
+          return t('connections.pathLan');
+        case 'p2p':
+          return t('connections.pathP2p');
+        case 'derp':
+          return t('connections.pathDerp');
+        case 'turn':
+          return t('connections.pathTurn');
+        default:
+          return t('connections.pathRelay');
+      }
+    };
+
     activeConnections.forEach((conn) => {
       const rttLabel = typeof conn.rttMs === 'number' ? `${conn.rttMs} ms` : '';
-      const edgeLabel = [conn.pathKind.toUpperCase(), rttLabel].filter(Boolean).join(' · ');
+      const edgeLabel = [friendlyPathLabel(conn.pathKind), rttLabel].filter(Boolean).join(' · ');
       const strokeColor =
         conn.pathKind === 'p2p' || conn.pathKind === 'lan'
           ? '#0f766e'
@@ -270,7 +285,7 @@ export function TopologyGraph({
       graph.dispose();
       graphRef.current = null;
     };
-  }, [nodes, relays, activeConnections]);
+  }, [nodes, relays, activeConnections, t]);
 
   const handleZoom = (delta: number) => {
     graphRef.current?.zoom(delta);

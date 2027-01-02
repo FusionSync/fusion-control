@@ -534,8 +534,8 @@ func (s *Server) handleUpdateUser(c *gin.Context) {
 		writeErr(c, http.StatusBadRequest, "bad_request", "invalid json")
 		return
 	}
-	if !p.IsAdmin() && (req.PlatformRole != nil || req.Status != nil) {
-		writeLocalizedErr(c, http.StatusForbidden, "forbidden", "err.user_role_status_admin_only", nil, "only admin can modify platformRole or status")
+	if !p.IsAdmin() && (req.PlatformRole != nil || req.Status != nil || req.Extra != nil) {
+		writeLocalizedErr(c, http.StatusForbidden, "forbidden", "err.user_role_status_admin_only", nil, "only admin can modify platformRole, status, or extra")
 		return
 	}
 	u, err := s.deps.Auth.UpdateUser(c.Request.Context(), p.UserID, id, req.DisplayName, req.PlatformRole, req.Status, req.Extra)
@@ -688,6 +688,13 @@ func (s *Server) handlePairStart(c *gin.Context) {
 		}
 	}
 
+	if ttlSec > 0 {
+		if ttlSec < 30 {
+			ttlSec = 30
+		} else if ttlSec > 1800 {
+			ttlSec = 1800
+		}
+	}
 	ttl := time.Duration(ttlSec) * time.Second
 	pc, err := s.deps.Auth.StartPairing(c.Request.Context(), targetUID, ttl)
 	if err != nil {
@@ -712,6 +719,13 @@ func (s *Server) handlePairExchange(c *gin.Context) {
 		return
 	}
 	ttl := time.Duration(req.TTLSeconds) * time.Second
+	maxTTL := s.deps.Auth.TokenTTL()
+	if maxTTL <= 0 || maxTTL > 24*time.Hour {
+		maxTTL = 24 * time.Hour
+	}
+	if ttl <= 0 || ttl > maxTTL {
+		ttl = maxTTL
+	}
 	tok, princ, err := s.deps.Auth.ExchangePairingCode(c.Request.Context(), req.Code, req.NodeID, ttl)
 	if err != nil {
 		mapDomainErr(c, err)
@@ -753,7 +767,11 @@ func (s *Server) handlePairExchange(c *gin.Context) {
 }
 
 func deriveRequestBaseURL(r *http.Request) string {
-	if r == nil || strings.TrimSpace(r.Host) == "" {
+	if r == nil {
+		return ""
+	}
+	host := strings.TrimSpace(r.Host)
+	if host == "" || strings.ContainsAny(host, " \t\r\n/@\\") {
 		return ""
 	}
 	scheme := "http"
@@ -762,8 +780,11 @@ func deriveRequestBaseURL(r *http.Request) string {
 	}
 	if xfProto := strings.TrimSpace(r.Header.Get("X-Forwarded-Proto")); xfProto != "" {
 		if first, _, _ := strings.Cut(xfProto, ","); first != "" {
-			scheme = strings.TrimSpace(first)
+			cand := strings.ToLower(strings.TrimSpace(first))
+			if cand == "http" || cand == "https" {
+				scheme = cand
+			}
 		}
 	}
-	return scheme + "://" + strings.TrimSpace(r.Host)
+	return scheme + "://" + host
 }

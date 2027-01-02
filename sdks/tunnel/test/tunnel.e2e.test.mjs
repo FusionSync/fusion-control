@@ -22,12 +22,13 @@ import {
   createTcpForwardListener,
   encodeControlFrame,
   registerTunnelHandlers,
+  validateTargetWithCeilings,
 } from '../dist/index.js';
 
 const require = createRequire(import.meta.url);
 
 const DEVICENET_DIR = process.env.DEVICENET_DIR || '/opt/workspace/devicenet';
-const LIVE_DERP_URL = process.env.FUSION_DERP_URL || 'http://192.168.2.143:18089/derp';
+const LIVE_DERP_URL = (process.env.FUSION_DERP_URL || '').trim();
 const FUSION_CONTROL_BIN = process.env.FUSION_CONTROL_BIN || '';
 
 async function loadDeviceNet() {
@@ -620,7 +621,11 @@ describe('@fusionsync/tunnel exports & framing', () => {
       abort: (reason) => aborted.push(['ch-2', reason]),
     });
 
-    const unbind = bindRevocationGuard(fakeSignal, guard, { nodeId: 'node-1' });
+    const revocationEvents = [];
+    const unbind = bindRevocationGuard(fakeSignal, guard, {
+      nodeId: 'node-1',
+      onRevoked: (event, result) => revocationEvents.push({ event, result }),
+    });
 
     // Ignore events for other nodes
     for (const fn of listeners['policy.revoked']) {
@@ -643,6 +648,7 @@ describe('@fusionsync/tunnel exports & framing', () => {
     assert.deepEqual(aborted, [['ch-1', 'policy_deleted']]);
 
     // node.access_changed allow_remote_access=false aborts all remaining channels
+    // AND reports exact revokedCount=1 (not overwritten to 0 by a second revoke call!)
     for (const fn of listeners['node.access_changed']) {
       fn({
         node_id: 'node-1',
@@ -657,10 +663,47 @@ describe('@fusionsync/tunnel exports & framing', () => {
       ['ch-1', 'policy_deleted'],
       ['ch-2', 'node_access_updated'],
     ]);
+    const accessRevoked = revocationEvents.find((e) => e.event === 'node.access_changed');
+    assert.ok(accessRevoked, 'expected onRevoked callback for node.access_changed');
+    assert.equal(accessRevoked.result.revokedCount, 1);
+    assert.deepEqual(accessRevoked.result.revokedChannelIds, ['ch-2']);
+    assert.equal(accessRevoked.result.currentEpoch, 3);
 
     unbind();
     assert.equal(listeners['policy.revoked'].size, 0);
     assert.equal(listeners['node.access_changed'].size, 0);
+  });
+
+  it('validateTargetWithCeilings allows ticket non-loopback CIDRs when only serverAllowedPorts is set', async () => {
+    const allowed = await validateTargetWithCeilings(
+      '10.20.30.40',
+      8080,
+      { allowed_cidrs: ['10.20.0.0/16'] },
+      { serverAllowedPorts: ['8080', '8443'] },
+    );
+    assert.equal(allowed.ok, true, 'setting only serverAllowedPorts must not collapse CIDRs to loopback');
+
+    const deniedPort = await validateTargetWithCeilings(
+      '10.20.30.40',
+      22,
+      { allowed_cidrs: ['10.20.0.0/16'] },
+      { serverAllowedPorts: ['8080', '8443'] },
+    );
+    assert.equal(deniedPort.ok, false);
+    if (!deniedPort.ok) {
+      assert.equal(deniedPort.code, 'jail/port-not-allowed');
+    }
+
+    const deniedBlocked = await validateTargetWithCeilings(
+      '169.254.169.254',
+      8080,
+      { allowed_cidrs: ['0.0.0.0/0'] },
+      { serverAllowedPorts: ['8080'] },
+    );
+    assert.equal(deniedBlocked.ok, false);
+    if (!deniedBlocked.ok) {
+      assert.equal(deniedBlocked.code, 'jail/ip-blocked');
+    }
   });
 });
 
@@ -673,7 +716,7 @@ describe('@fusionsync/tunnel real DeviceNet E2E (LIVE DERP + LAN TCP + Zero-Trus
     return;
   }
 
-  it('1. LIVE DERP: TCP Port Forward (>= 512 KiB SHA-256 + 3 concurrent streams) & SOCKS5 (IPv4 + remote hostname + HTTP 200)', async () => {
+  it('1. LIVE DERP: TCP Port Forward (>= 512 KiB SHA-256 + 3 concurrent streams) & SOCKS5 (IPv4 + remote hostname + HTTP 200)', { skip: !LIVE_DERP_URL }, async () => {
     const authority = await createTicketAuthority();
     const echoSrv = await startEchoServer();
     const blobPayload = randomBytes(640 * 1024); // 640 KiB (> 512 KiB)

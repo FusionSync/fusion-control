@@ -234,7 +234,10 @@ export async function validateTargetWithCeilings(
 
   if (options.serverAllowedCidrs !== undefined || options.serverAllowedPorts !== undefined) {
     const serverJail = new TargetAddressJail({
-      allowedCidrs: options.serverAllowedCidrs,
+      allowedCidrs:
+        options.serverAllowedCidrs !== undefined
+          ? options.serverAllowedCidrs
+          : ['0.0.0.0/0', '::/0'],
       allowedPorts: options.serverAllowedPorts,
       allowDangerousRanges: options.allowDangerousRanges,
     });
@@ -368,6 +371,10 @@ export async function handleTcpForwardChannel(
     action: 'tunnel:tcp',
     epoch: admit.epoch,
     maxConnections: admit.maxConnections,
+    expiresAtMs:
+      typeof admit.claims.exp === 'number' && Number.isFinite(admit.claims.exp)
+        ? admit.claims.exp * 1000
+        : undefined,
     abort: (reason) => {
       abortCtrl.abort(reason ?? 'policy_revoked');
       try {

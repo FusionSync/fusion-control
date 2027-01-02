@@ -17,7 +17,7 @@ services:
     environment:
       POSTGRES_DB: "${POSTGRES_DB:-fusion}"
       POSTGRES_USER: "${POSTGRES_USER:-fusion}"
-      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:-fusion_change_me}"
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in deploy/compose-connectivity/.env}"
     volumes:
       - fusion-pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -77,12 +77,14 @@ services:
         condition: service_healthy
       bootstrap-secrets:
         condition: service_completed_successfully
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     environment:
       FUSION_MODULE_COMPUTE: "false"
       FUSION_CONTROL_LISTEN_ADDR: ":8080"
       FUSION_CONTROL_PUBLIC_BASE_URL: "${FUSION_CONTROL_PUBLIC_BASE_URL:-http://127.0.0.1:8080}"
       FUSION_CONTROL_DB_DRIVER: "postgres"
-      FUSION_CONTROL_DB_DSN: "postgres://${POSTGRES_USER:-fusion}:${POSTGRES_PASSWORD:-fusion_change_me}@postgres:5432/${POSTGRES_DB:-fusion}?sslmode=disable"
+      FUSION_CONTROL_DB_DSN: "postgres://${POSTGRES_USER:-fusion}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in deploy/compose-connectivity/.env}@postgres:5432/${POSTGRES_DB:-fusion}?sslmode=disable"
       FUSION_CONTROL_REDIS_URL: "redis://redis:6379/0"
       FUSION_CONTROL_JWT_SECRET_FILE: "/run/fusion/secrets/jwt-secret"
       FUSION_CONTROL_RELAY_KEY_FILE: "/run/fusion/secrets/relay-key"
@@ -90,8 +92,22 @@ services:
       FUSION_CONTROL_DERP_URLS: "${FUSION_CONTROL_DERP_URLS:-http://127.0.0.1:8080/derp}"
       FUSION_CONTROL_STUN_URLS: "${FUSION_CONTROL_STUN_URLS:-stun:127.0.0.1:3478}"
       FUSION_CONTROL_DERP_VERIFY_ENABLED: "${FUSION_CONTROL_DERP_VERIFY_ENABLED:-false}"
+      FUSION_CONTROL_DERP_VERIFY_TOKEN: "${FUSION_CONTROL_DERP_VERIFY_TOKEN:-}"
       FUSION_CONTROL_DERP_VERIFY_MODE: "${FUSION_CONTROL_DERP_VERIFY_MODE:-extra_or_pubkey}"
       FUSION_CONTROL_COMPAT_PREFIXES: "/client"
+      FUSION_EXTERNAL_AUTH_MODE: "${FUSION_EXTERNAL_AUTH_MODE:-disabled}"
+      FUSION_EXTERNAL_PROVIDER: "${FUSION_EXTERNAL_PROVIDER:-external}"
+      FUSION_EXTERNAL_JWKS_URL: "${FUSION_EXTERNAL_JWKS_URL:-}"
+      FUSION_EXTERNAL_JWKS_CACHE_TTL: "${FUSION_EXTERNAL_JWKS_CACHE_TTL:-5m}"
+      FUSION_EXTERNAL_ISSUER: "${FUSION_EXTERNAL_ISSUER:-}"
+      FUSION_EXTERNAL_AUDIENCE: "${FUSION_EXTERNAL_AUDIENCE:-}"
+      FUSION_EXTERNAL_CLAIM_SUB: "${FUSION_EXTERNAL_CLAIM_SUB:-sub}"
+      FUSION_EXTERNAL_CLAIM_USERNAME: "${FUSION_EXTERNAL_CLAIM_USERNAME:-preferred_username}"
+      FUSION_EXTERNAL_CLAIM_NAME: "${FUSION_EXTERNAL_CLAIM_NAME:-name}"
+      FUSION_EXTERNAL_CLAIM_EMAIL: "${FUSION_EXTERNAL_CLAIM_EMAIL:-email}"
+      FUSION_EXTERNAL_CLAIM_ROLE: "${FUSION_EXTERNAL_CLAIM_ROLE:-}"
+      FUSION_EXTERNAL_INTROSPECT_URL: "${FUSION_EXTERNAL_INTROSPECT_URL:-}"
+      FUSION_EXTERNAL_INTROSPECT_AUTH_HEADER: "${FUSION_EXTERNAL_INTROSPECT_AUTH_HEADER:-}"
       FUSION_WEBHOOK_URL: "${FUSION_WEBHOOK_URL:-}"
       FUSION_WEBHOOK_SECRET: "${FUSION_WEBHOOK_SECRET:-}"
       FUSION_WEBHOOK_EVENTS: "${FUSION_WEBHOOK_EVENTS:-*}"
@@ -119,12 +135,15 @@ services:
         condition: service_healthy
     command:
       - -a=:8081
+      - -c=/var/lib/derper/derper.key
       - -http-port=-1
       - -stun=true
       - -stun-port=3478
       - -verify-clients=false
       - -verify-client-url=${DERPER_VERIFY_CLIENT_URL:-}
       - -verify-client-url-fail-open=false
+    volumes:
+      - fusion-derper-state:/var/lib/derper
     ports:
       - "${FUSION_STUN_PORT:-3478}:3478/udp"
     restart: unless-stopped
@@ -155,4 +174,6 @@ volumes:
   fusion-secrets:
     driver: local
   fusion-state:
+    driver: local
+  fusion-derper-state:
     driver: local

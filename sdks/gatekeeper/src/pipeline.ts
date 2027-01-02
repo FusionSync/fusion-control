@@ -140,7 +140,7 @@ export class PepPipeline<TCaller = unknown, TMeta = unknown> {
     if (!parsed.ok) {
       return {
         allowed: false,
-        status: 403,
+        status: parsed.status,
         code: 'gatekeeper/invalid-path',
         message: parsed.reason,
       };
@@ -190,7 +190,7 @@ export class PepPipeline<TCaller = unknown, TMeta = unknown> {
     if (!parsed.ok) {
       return {
         allowed: false,
-        status: 403,
+        status: parsed.status,
         code: 'gatekeeper/invalid-path',
         message: parsed.reason,
       };
@@ -220,7 +220,7 @@ export class PepPipeline<TCaller = unknown, TMeta = unknown> {
     if (!parsed.ok) {
       return {
         allowed: false,
-        status: 403,
+        status: parsed.status,
         code: 'gatekeeper/invalid-path',
         message: parsed.reason,
       };

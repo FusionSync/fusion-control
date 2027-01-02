@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"net/url"
 	"strings"
 	"time"
 
@@ -170,15 +171,18 @@ func (s *Service) RefreshSession(ctx context.Context, rawRefreshToken string) (S
 			return res.Error
 		}
 		if res.RowsAffected != 1 {
-			// Concurrent replay raced with us: revoke the entire family.
-			_ = tx.Model(&store.AuthRefreshToken{}).
-				Where("family_id = ? AND revoked_at IS NULL", existing.FamilyID).
-				Update("revoked_at", now).Error
+			// Concurrent replay raced with us; abort transaction and revoke family outside TX
+			// so rollback never undoes family-wide revocation.
 			return ErrRefreshTokenReused
 		}
 		return tx.Create(&nextRT).Error
 	})
 	if err != nil {
+		if errors.Is(err, ErrRefreshTokenReused) {
+			_ = s.db.WithContext(ctx).Model(&store.AuthRefreshToken{}).
+				Where("family_id = ? AND revoked_at IS NULL", existing.FamilyID).
+				Update("revoked_at", now).Error
+		}
 		return SessionBundle{}, err
 	}
 
@@ -268,12 +272,20 @@ func (s *Service) StartDeviceAuth(ctx context.Context, clientName, scope, reques
 		return DeviceAuthStartResult{}, err
 	}
 
-	baseURL := strings.TrimRight(strings.TrimSpace(requestBaseURL), "/")
+	baseURL := strings.TrimRight(strings.TrimSpace(s.publicBaseURL), "/")
 	if baseURL == "" {
-		baseURL = s.publicBaseURL
+		baseURL = strings.TrimRight(strings.TrimSpace(requestBaseURL), "/")
 	}
 	verifyURI := baseURL + "/console/authorize"
-	verifyComplete := verifyURI + "?user_code=" + userCode
+	q := url.Values{}
+	q.Set("user_code", userCode)
+	if rec.ClientName != "" {
+		q.Set("client_name", rec.ClientName)
+	}
+	if rec.Scope != "" {
+		q.Set("scope", rec.Scope)
+	}
+	verifyComplete := verifyURI + "?" + q.Encode()
 
 	return DeviceAuthStartResult{
 		DeviceCode:              deviceCode,

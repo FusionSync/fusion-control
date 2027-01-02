@@ -95,6 +95,7 @@ export function PolicyRuleModal({
   const [maxConnections, setMaxConnections] = useState<string | number>('');
   const [expiresAtLocal, setExpiresAtLocal] = useState<string>('');
   const [reason, setReason] = useState<string>('');
+  const [alsoGrantMeshConnect, setAlsoGrantMeshConnect] = useState<boolean>(true);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -159,6 +160,7 @@ export function PolicyRuleModal({
     setMaxConnections('');
     setExpiresAtLocal('');
     setReason('');
+    setAlsoGrantMeshConnect(true);
   }, [opened, editingRule, prefill, isAdmin, capabilities]);
 
   const domainSuggestions = useMemo(() => {
@@ -278,47 +280,66 @@ export function PolicyRuleModal({
       return;
     }
 
-    const conditions: Record<string, unknown> = {};
-    if (supportedConditions.includes('paths') && pathsInput.trim()) {
+    const conditions: Record<string, unknown> = editingRule?.conditions
+      ? { ...editingRule.conditions }
+      : {};
+    if (supportedConditions.includes('paths')) {
       const parsedPaths = pathsInput
         .split(/[\n,]/)
         .map((p) => p.trim())
         .filter(Boolean);
       if (parsedPaths.length > 0) {
         conditions.paths = parsedPaths;
+      } else {
+        delete conditions.paths;
       }
     }
-    if (supportedConditions.includes('readonly') && readOnly) {
-      conditions.readonly = true;
+    if (supportedConditions.includes('readonly')) {
+      if (readOnly) {
+        conditions.readonly = true;
+      } else {
+        delete conditions.readonly;
+      }
     }
-    if (supportedConditions.includes('session_id') && sessionId.trim()) {
-      conditions.session_id = sessionId.trim();
+    if (supportedConditions.includes('session_id')) {
+      if (sessionId.trim()) {
+        conditions.session_id = sessionId.trim();
+      } else {
+        delete conditions.session_id;
+      }
     }
-    if (supportedConditions.includes('allowed_cidrs') && allowedCidrsInput.trim()) {
+    if (supportedConditions.includes('allowed_cidrs')) {
       const parsedCidrs = allowedCidrsInput
         .split(/[\n,]/)
         .map((c) => c.trim())
         .filter(Boolean);
       if (parsedCidrs.length > 0) {
         conditions.allowed_cidrs = parsedCidrs;
+      } else {
+        delete conditions.allowed_cidrs;
       }
     }
-    if (supportedConditions.includes('allowed_ports') && allowedPortsInput.trim()) {
+    if (supportedConditions.includes('allowed_ports')) {
       const parsedPorts = allowedPortsInput
         .split(/[\n,]/)
         .map((p) => p.trim())
         .filter(Boolean);
       if (parsedPorts.length > 0) {
         conditions.allowed_ports = parsedPorts;
+      } else {
+        delete conditions.allowed_ports;
       }
     }
-    if (
-      supportedConditions.includes('max_connections') &&
-      typeof maxConnections === 'number' &&
-      Number.isInteger(maxConnections) &&
-      maxConnections > 0
-    ) {
-      conditions.max_connections = maxConnections;
+    if (supportedConditions.includes('max_connections')) {
+      if (
+        typeof maxConnections === 'number' &&
+        Number.isInteger(maxConnections) &&
+        maxConnections > 0
+      ) {
+        conditions.max_connections = maxConnections;
+      } else {
+        delete conditions.max_connections;
+      }
     }
 
     let expiresAt: string | null = null;
@@ -364,9 +385,11 @@ export function PolicyRuleModal({
           color: 'teal',
         });
       } else {
+        const ruleSource = isAdmin ? source : 'owner';
+        const trimmedDomain = domain.trim();
         await api.upsertPolicy({
-          source: isAdmin ? source : 'owner',
-          domain: domain.trim(),
+          source: ruleSource,
+          domain: trimmedDomain,
           subjectType,
           subjectId: finalSubjectId,
           resourceType,
@@ -377,6 +400,26 @@ export function PolicyRuleModal({
           expiresAt,
           extra: Object.keys(nextExtra).length > 0 ? nextExtra : undefined,
         });
+        const shouldCompanionMesh =
+          alsoGrantMeshConnect &&
+          effect === 'allow' &&
+          resourceType === 'node' &&
+          trimmedDomain !== '' &&
+          trimmedDomain !== 'mesh' &&
+          trimmedDomain !== '*';
+        if (shouldCompanionMesh) {
+          await api.upsertPolicy({
+            source: ruleSource,
+            domain: 'mesh',
+            subjectType,
+            subjectId: finalSubjectId,
+            resourceType,
+            resourceId: finalResourceId,
+            action: 'connect',
+            effect: 'allow',
+            expiresAt,
+          });
+        }
         notifications.show({
           title: t('policies.modal.toastSaved'),
           message: t('policies.modal.toastSavedMsg', {
@@ -615,6 +658,20 @@ export function PolicyRuleModal({
               />
             )}
           </Group>
+
+          {!isEditing &&
+            effect === 'allow' &&
+            resourceType === 'node' &&
+            domain.trim() !== '' &&
+            domain.trim() !== 'mesh' &&
+            domain.trim() !== '*' && (
+              <Switch
+                label={t('policies.modal.alsoGrantMeshConnect')}
+                description={t('policies.modal.alsoGrantMeshConnectDesc')}
+                checked={alsoGrantMeshConnect}
+                onChange={(e) => setAlsoGrantMeshConnect(e.currentTarget.checked)}
+              />
+            )}
 
           <Text size="xs" c="#64748b">
             {isEditing ? t('policies.modal.editHint') : t('policies.modal.createHint')}

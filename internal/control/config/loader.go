@@ -48,7 +48,7 @@ func Defaults() Config {
 				ClaimUsername: "preferred_username",
 				ClaimName:     "name",
 				ClaimEmail:    "email",
-				ClaimRole:     "role",
+				ClaimRole:     "",
 				HTTPTimeout:   10 * time.Second,
 			},
 		},
@@ -388,6 +388,9 @@ func Validate(cfg Config) error {
 	case ExternalAuthModeJWKS:
 		if strings.TrimSpace(cfg.Auth.External.JWKSURL) == "" {
 			return fmt.Errorf("%w: FUSION_EXTERNAL_JWKS_URL is required when FUSION_EXTERNAL_AUTH_MODE=jwks", ErrInvalidConfig)
+		}
+		if strings.TrimSpace(cfg.Auth.External.Issuer) == "" {
+			return fmt.Errorf("%w: FUSION_EXTERNAL_ISSUER is required when FUSION_EXTERNAL_AUTH_MODE=jwks", ErrInvalidConfig)
 		}
 	case ExternalAuthModeIntrospect:
 		if strings.TrimSpace(cfg.Auth.External.IntrospectURL) == "" {

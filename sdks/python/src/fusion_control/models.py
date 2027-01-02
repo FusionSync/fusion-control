@@ -426,6 +426,7 @@ class PolicyTicketClaims(FusionModel):
     owner_id: str
     is_owner: bool
     revocation_epoch: int | None = None
+    subject_device_net_ids: list[str] = Field(default_factory=list)
     session_id: str | None = None
     allow: list[str] = Field(default_factory=list)
     deny: list[str] = Field(default_factory=list)
@@ -437,7 +438,7 @@ class PolicyTicketClaims(FusionModel):
     iat: int | None = None
     exp: int | None = None
 
-    @field_validator("allow", "deny", "rules", mode="before")
+    @field_validator("allow", "deny", "rules", "subject_device_net_ids", mode="before")
     @classmethod
     def _coerce_list(cls, value: Any) -> list[Any]:
         return [] if value is None else value

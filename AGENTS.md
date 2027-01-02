@@ -7,7 +7,7 @@
 `fusion-control` is the **single master control program** with a pure connectivity core and a first-party optional compute module.
 
 - **In scope**:
-  - Core connectivity (always on): 5 tables (`users`, `nodes`, `relay_endpoints`, `connection_records`, `policy_rules`), local + external shadow auth, pairing, DeviceNet enrollment & signaling, DERP/STUN/TURN relays, optional `/internal/derp/verify`, domain-agnostic Policy Center + Ed25519 tickets, embeddable `pkg/server` library, `/console` UI, Go/Node/Python SDKs (`@fusionsync/control-sdk`, `fusion-control-sdk`), generic PEP library (`@fusionsync/gatekeeper`), OpenAPI 3.1.
+  - Core connectivity (always on): 11 tables (`users`, `nodes`, `relay_endpoints`, `connection_records`, `policy_rules`, `auth_refresh_tokens`, `auth_device_codes`, `auth_preauth_keys`, `webhook_subscriptions`, `webhook_deliveries`, `policy_capabilities`), local + external shadow auth, rotating refresh tokens, RFC 8628 Device Code authorization, Pre-Auth Keys, external token exchange (`jwks`/`introspect`), pairing, DeviceNet enrollment & signaling, DERP/STUN/TURN relays + active probing, optional `/internal/derp/verify`, signed async Webhooks, domain-agnostic Policy Center (built-in `mesh` + `tunnel` domains) + Ed25519 tickets, Prometheus `/metrics`, embeddable `pkg/server` library, `/console` UI, connectivity-only compose stack (`deploy/compose-connectivity/`), Go/Node/Python SDKs (`@fusionsync/control-sdk`, `fusion-control-sdk`), generic PEP library (`@fusionsync/gatekeeper`), peer-to-peer tunnel package (`@fusionsync/tunnel`), OpenAPI 3.1.
   - Optional compute module (`internal/modules/compute`, enabled by `FUSION_MODULE_COMPUTE=true`, default off): `instances` table (zero foreign keys, nullable `node_id`), `compute` policy domain, `/v1/instances` & `/v1/hosts`, Redis leases + CAS `lease_epoch`, Click-to-Wake, `ProviderRegistry` + `SupervisorSlotProvider`, conditional Instances/Hosts pages in `/console`.
   - Southbound executor contract (`pkg/southbound/v1` + `api/openapi/southbound-v1.yaml`): domain-agnostic slot lifecycle types and client carrying an opaque runtime `profile` name and generic mount kinds (`app-home`, `workspace`, `cache`, `shared`). `fusion-control` remains unaware of what any profile executes.
 - **Out of scope**:
@@ -21,7 +21,7 @@ Any change violating these rules must be rejected:
 
 1. **Zero `dsh` or `sandbox` tokens in code**: Never introduce `dsh`, `.dsh`, `dsh-home`, or `sandbox` in Go code, SQL migrations, OpenAPI specs, SDKs, console sources, i18n catalogs, Dockerfile, or CI. (`TestRepositorySanitizationClean` enforces this automatically.)
 2. **One-way dependency**: Never import or reference `L2 application plugins` or `fusion-supervisor` packages.
-3. **Compute module must stay optional (default off)**: With `FUSION_MODULE_COMPUTE=false` (default), `fusion-control` must migrate exactly 5 tables, register zero compute routes/capabilities, and hide Instances/Hosts in `/console`.
+3. **Compute module must stay optional (default off)**: With `FUSION_MODULE_COMPUTE=false` (default), `fusion-control` must migrate exactly 11 core tables, register zero compute routes/capabilities, and hide Instances/Hosts in `/console`.
 4. **Never hard-delete `nodes`**: Dead/retired nodes (and nodes linked to deleted instances) are only marked `status = 'archived'`.
 5. **No GORM `AutoMigrate`**: Every schema change must be an explicit versioned `goose/v3` SQL migration in both `postgres/` and `sqlite/`.
 6. **No hand-rolled infrastructure**: Use mature libraries only (`Gin`, `GORM`, `goose/v3`, `go-redis/v9`, `golang-jwt/v5`, `go-i18n/v2`, `React`, `Mantine v7`, `@antv/x6`, `i18next`).
@@ -39,7 +39,7 @@ go vet ./...
 CGO_ENABLED=0 go build ./...
 go test -race -count=1 ./...
 
-# 2. Real Docker PostgreSQL 16 + Redis 7 integration tests (BOTH compute OFF=5 tables and ON=6 tables)
+# 2. Real Docker PostgreSQL 16 + Redis 7 integration tests (BOTH compute OFF=11 tables and ON=12 tables)
 docker run --rm -d --name hc-pg -e POSTGRES_DB=fusion_test -e POSTGRES_USER=fusion -e POSTGRES_PASSWORD=fusion_test_password -p 15432:5432 postgres:16-alpine
 docker run --rm -d --name hc-redis -p 16379:6379 redis:7-alpine
 TEST_POSTGRES_DSN="postgres://fusion:fusion_test_password@127.0.0.1:15432/fusion_test?sslmode=disable" \
@@ -50,10 +50,11 @@ docker rm -f hc-pg hc-redis
 # 3. Embedded web console
 (cd web/console && npm ci --no-audit --no-fund && npm run typecheck && npm run build)
 
-# 4. SDK & generic gatekeeper verification (including live E2E against compiled binary)
+# 4. SDK, gatekeeper & tunnel verification (including live E2E against compiled binary)
 CGO_ENABLED=0 go build -o /tmp/fusion-control ./cmd/fusion-control
-(cd sdks/node && npm ci --no-audit --no-fund && npm run typecheck && npm run build && FUSION_CONTROL_BIN=/tmp/fusion-control npm test)
 (cd sdks/gatekeeper && npm ci --no-audit --no-fund && npm run typecheck && npm run build && npm test)
+(cd sdks/tunnel && npm ci --no-audit --no-fund && npm run typecheck && npm run build && npm test)
+(cd sdks/node && npm ci --no-audit --no-fund && npm run typecheck && npm run build && FUSION_CONTROL_BIN=/tmp/fusion-control npm test)
 FUSION_CONTROL_BIN=/tmp/fusion-control pytest -v sdks/python/tests
 rm -f /tmp/fusion-control
 

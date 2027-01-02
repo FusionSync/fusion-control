@@ -383,4 +383,74 @@ describe('ChannelTicketGuard — Offline Admission, Concurrency & Live Revocatio
     assert.deepEqual(r3.revokedChannelIds, ['ch-c']);
     assert.equal(guard.activeCount, 0);
   });
+
+  it('auto-aborts active channel with ticket_expired when expiresAtMs elapses and clears timer on unregister', async () => {
+    const guard = new ChannelTicketGuard({
+      publicKey: rawPubB64,
+      expectedDomain: 'tunnel',
+      expectedNodeId: 'node-target-1',
+    });
+
+    // Already-expired expiresAtMs is rejected immediately at registration
+    const staleReg = guard.tryRegisterActiveChannel({
+      channelId: 'ch-already-expired',
+      epoch: 1,
+      expiresAtMs: Date.now() - 10,
+      abort: () => {},
+    });
+    assert.equal(staleReg.ok, false);
+    if (!staleReg.ok) {
+      assert.equal(staleReg.code, 'channel/revoked');
+    }
+
+    // Active channel auto-aborts on expiration
+    let abortReason = null;
+    const expReg = guard.tryRegisterActiveChannel({
+      channelId: 'ch-short',
+      epoch: 1,
+      expiresAtMs: Date.now() + 60,
+      abort: (reason) => {
+        abortReason = reason;
+      },
+    });
+    assert.equal(expReg.ok, true);
+    assert.equal(guard.activeCount, 1);
+
+    // Channel unregistered before expiry must NOT fire abort
+    let unregAborted = false;
+    const earlyReg = guard.tryRegisterActiveChannel({
+      channelId: 'ch-unreg',
+      epoch: 1,
+      expiresAtMs: Date.now() + 50,
+      abort: () => {
+        unregAborted = true;
+      },
+    });
+    assert.equal(earlyReg.ok, true);
+    if (earlyReg.ok) earlyReg.unregister();
+
+    await new Promise((r) => setTimeout(r, 120));
+    assert.equal(abortReason, 'ticket_expired');
+    assert.equal(unregAborted, false);
+    assert.equal(guard.activeCount, 0);
+  });
+
+  it('TargetAddressJail blocks extended cloud IMDS, NAT64, and IPv4-compatible IPv6 ranges by default', async () => {
+    const jail = new TargetAddressJail({
+      allowedCidrs: ['0.0.0.0/0', '::/0'],
+    });
+    for (const blocked of [
+      'fd00:ec2::254',
+      '100.100.100.200',
+      '64:ff9b::169.254.169.254',
+      '64:ff9b::127.0.0.1',
+      '::169.254.169.254',
+    ]) {
+      const verdict = await jail.resolveAndValidate(blocked, 80);
+      assert.equal(verdict.ok, false, `Expected ${blocked} to be blocked`);
+      if (!verdict.ok) {
+        assert.equal(verdict.code, 'jail/ip-blocked');
+      }
+    }
+  });
 });

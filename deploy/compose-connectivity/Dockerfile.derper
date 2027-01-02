@@ -6,7 +6,7 @@ RUN CGO_ENABLED=0 go install tailscale.com/cmd/derper@v1.78.3
 
 FROM alpine:3.21
 
-RUN apk add --no-cache ca-certificates
+RUN apk add --no-cache ca-certificates && mkdir -p /var/lib/derper
 COPY --from=builder /go/bin/derper /usr/local/bin/derper
 
 EXPOSE 8081/tcp 3478/udp

@@ -290,18 +290,39 @@ func (s *Server) handleReportConnection(c *gin.Context) {
 	srcNodeID, _ := uuid.Parse(req.SrcNodeID)
 	dstNodeID, _ := uuid.Parse(req.DstNodeID)
 	srcOwnerID := p.UserID
-	if req.SrcOwnerID != "" {
-		if parsed, err := uuid.Parse(req.SrcOwnerID); err == nil {
-			srcOwnerID = parsed
+	dstOwnerID := uuid.Nil
+	var scopeOwnerID *uuid.UUID
+
+	if p.IsAdmin() {
+		if req.SrcOwnerID != "" {
+			if parsed, err := uuid.Parse(req.SrcOwnerID); err == nil {
+				srcOwnerID = parsed
+			}
+		} else if srcNode, err := s.deps.Mesh.ResolveNode(c.Request.Context(), srcNodeID.String()); err == nil {
+			srcOwnerID = srcNode.OwnerID
 		}
-	}
-	dstOwnerID := p.UserID
-	if req.DstOwnerID != "" {
-		if parsed, err := uuid.Parse(req.DstOwnerID); err == nil {
-			dstOwnerID = parsed
+		dstOwnerID = p.UserID
+		if req.DstOwnerID != "" {
+			if parsed, err := uuid.Parse(req.DstOwnerID); err == nil {
+				dstOwnerID = parsed
+			}
+		} else if dstNode, err := s.deps.Mesh.ResolveNode(c.Request.Context(), dstNodeID.String()); err == nil {
+			dstOwnerID = dstNode.OwnerID
 		}
-	} else if dstNode, err := s.deps.Mesh.ResolveNode(c.Request.Context(), dstNodeID.String()); err == nil {
-		dstOwnerID = dstNode.OwnerID
+	} else {
+		// Non-admin callers MUST own srcNodeId; force srcOwnerID = p.UserID and
+		// derive dstOwnerID strictly from DB (never trusting caller-supplied owner IDs).
+		srcNode, err := s.deps.Mesh.ResolveNode(c.Request.Context(), srcNodeID.String())
+		if err != nil || srcNode.OwnerID != p.UserID {
+			writeLocalizedErr(c, http.StatusForbidden, "forbidden", "err.forbidden", nil, "caller does not own srcNodeId")
+			return
+		}
+		srcOwnerID = p.UserID
+		if dstNode, err := s.deps.Mesh.ResolveNode(c.Request.Context(), dstNodeID.String()); err == nil {
+			dstOwnerID = dstNode.OwnerID
+		}
+		uid := p.UserID
+		scopeOwnerID = &uid
 	}
 
 	rec, err := s.deps.Mesh.RecordConnection(c.Request.Context(), mesh.ConnectionReportInput{
@@ -310,6 +331,7 @@ func (s *Server) handleReportConnection(c *gin.Context) {
 		SrcOwnerID:    srcOwnerID,
 		DstNodeID:     dstNodeID,
 		DstOwnerID:    dstOwnerID,
+		ScopeOwnerID:  scopeOwnerID,
 		Capability:    req.Capability,
 		PathKind:      req.PathKind,
 		RelayEndpoint: req.RelayEndpoint,

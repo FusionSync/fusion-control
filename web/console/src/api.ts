@@ -92,9 +92,56 @@ export function setStoredRefreshToken(token: string | null): void {
 
 type UnauthorizedHandler = () => void;
 let onUnauthorized: UnauthorizedHandler | null = null;
+let refreshInFlight: Promise<string | null> | null = null;
 
 export function setUnauthorizedHandler(fn: UnauthorizedHandler | null): void {
   onUnauthorized = fn;
+}
+
+async function refreshAccessToken(): Promise<string | null> {
+  if (refreshInFlight) {
+    return refreshInFlight;
+  }
+  const refreshToken = getStoredRefreshToken();
+  if (!refreshToken) {
+    return null;
+  }
+
+  refreshInFlight = (async () => {
+    try {
+      const res = await fetch('/v1/auth/refresh', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Accept-Language': getCurrentLocale(),
+        },
+        body: JSON.stringify({ refresh_token: refreshToken }),
+      });
+      if (!res.ok) {
+        setStoredToken(null);
+        setStoredRefreshToken(null);
+        return null;
+      }
+      const data = (await res.json()) as AuthTokenResponse;
+      const nextAccess = data.access_token || data.token;
+      if (!nextAccess) {
+        setStoredToken(null);
+        setStoredRefreshToken(null);
+        return null;
+      }
+      setStoredToken(nextAccess);
+      if (data.refresh_token) {
+        setStoredRefreshToken(data.refresh_token);
+      }
+      return nextAccess;
+    } catch {
+      return null;
+    } finally {
+      refreshInFlight = null;
+    }
+  })();
+
+  return refreshInFlight;
 }
 
 async function request<T>(
@@ -103,9 +150,10 @@ async function request<T>(
     method?: string;
     body?: unknown;
     auth?: boolean;
+    retried?: boolean;
   } = {},
 ): Promise<T> {
-  const { method = 'GET', body, auth = true } = options;
+  const { method = 'GET', body, auth = true, retried = false } = options;
   const headers: Record<string, string> = {
     'Accept-Language': getCurrentLocale(),
   };
@@ -125,7 +173,15 @@ async function request<T>(
     body: body !== undefined ? JSON.stringify(body) : undefined,
   });
 
-  if (res.status === 401 && auth && onUnauthorized) {
+  if (res.status === 401 && auth && !retried && path !== '/v1/auth/refresh') {
+    const nextToken = await refreshAccessToken();
+    if (nextToken) {
+      return request<T>(path, { method, body, auth, retried: true });
+    }
+    if (onUnauthorized) {
+      onUnauthorized();
+    }
+  } else if (res.status === 401 && auth && onUnauthorized) {
     onUnauthorized();
   }
 

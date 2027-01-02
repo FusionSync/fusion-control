@@ -106,11 +106,20 @@ export function bindRevocationGuard(
       const reason =
         ev.reason ?? (ev.status === 'archived' ? 'node_archived' : 'node_access_disabled');
 
-      // Advance epoch floor when present, then ensure all active channels are severed immediately.
+      // Advance epoch floor when present, then ensure all active channels are severed immediately
+      // without overwriting the combined revoked count/IDs reported to options.onRevoked.
+      const revokedIds: string[] = [];
       if (newEpoch !== undefined && newEpoch > guard.currentEpoch) {
-        guard.revoke({ newEpoch, reason });
+        const first = guard.revoke({ newEpoch, reason });
+        revokedIds.push(...first.revokedChannelIds);
       }
-      const result = guard.revoke({ reason });
+      const second = guard.revoke({ reason });
+      revokedIds.push(...second.revokedChannelIds);
+      const result: ChannelRevokeResult = {
+        revokedCount: revokedIds.length,
+        revokedChannelIds: revokedIds,
+        currentEpoch: guard.currentEpoch,
+      };
       options?.onRevoked?.('node.access_changed', result);
     }
   };

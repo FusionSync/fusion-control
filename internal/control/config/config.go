@@ -58,7 +58,7 @@ type ExternalAuthConfig struct {
 	ClaimUsername      string        // FUSION_EXTERNAL_CLAIM_USERNAME (default "preferred_username")
 	ClaimName          string        // FUSION_EXTERNAL_CLAIM_NAME (default "name")
 	ClaimEmail         string        // FUSION_EXTERNAL_CLAIM_EMAIL (default "email")
-	ClaimRole          string        // FUSION_EXTERNAL_CLAIM_ROLE (default "role")
+	ClaimRole          string        // FUSION_EXTERNAL_CLAIM_ROLE (default "" — opt-in only)
 	IntrospectURL      string        // FUSION_EXTERNAL_INTROSPECT_URL
 	IntrospectAuth     string        // FUSION_EXTERNAL_INTROSPECT_AUTH_HEADER
 	IntrospectAuthFile string        // FUSION_EXTERNAL_INTROSPECT_AUTH_HEADER_FILE

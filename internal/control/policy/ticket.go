@@ -35,17 +35,18 @@ type TicketActionRule struct {
 // TicketClaims is the JWT payload signed by the control plane (EdDSA) and verified offline
 // by any remote capability-domain Policy Enforcement Point (PEP).
 type TicketClaims struct {
-	Domain          string             `json:"domain"`
-	NodeID          string             `json:"node_id"`
-	OwnerID         string             `json:"owner_id"`
-	IsOwner         bool               `json:"is_owner"`
-	RevocationEpoch int64              `json:"revocation_epoch"`
-	SessionID       string             `json:"session_id,omitempty"`
-	Allow           []string           `json:"allow,omitempty"`
-	Deny            []string           `json:"deny,omitempty"`
-	Conditions      Conditions         `json:"conditions,omitempty"`
-	Rules           []TicketActionRule `json:"rules,omitempty"`
-	DomainClaims    map[string]any     `json:"domain_claims,omitempty"`
+	Domain              string             `json:"domain"`
+	NodeID              string             `json:"node_id"`
+	OwnerID             string             `json:"owner_id"`
+	IsOwner             bool               `json:"is_owner"`
+	RevocationEpoch     int64              `json:"revocation_epoch"`
+	SubjectDeviceNetIDs []string           `json:"subject_device_net_ids,omitempty"`
+	SessionID           string             `json:"session_id,omitempty"`
+	Allow               []string           `json:"allow,omitempty"`
+	Deny                []string           `json:"deny,omitempty"`
+	Conditions          Conditions         `json:"conditions,omitempty"`
+	Rules               []TicketActionRule `json:"rules,omitempty"`
+	DomainClaims        map[string]any     `json:"domain_claims,omitempty"`
 	jwt.RegisteredClaims
 }
 
@@ -105,15 +106,44 @@ func LoadOrCreateTicketSigner(keyFile string, clk clock.Clock) (*TicketSigner, e
 		Type:  "PRIVATE KEY",
 		Bytes: der,
 	})
-	if dir := filepath.Dir(path); dir != "" && dir != "." {
+	dir := filepath.Dir(path)
+	if dir != "" && dir != "." {
 		if mkErr := os.MkdirAll(dir, 0o700); mkErr != nil {
 			return nil, fmt.Errorf("policy: create ticket key dir: %w", mkErr)
 		}
 	}
-	if werr := os.WriteFile(path, pemBytes, 0o600); werr != nil {
-		return nil, fmt.Errorf("policy: persist ticket signing key %s: %w", path, werr)
+	if dir == "" {
+		dir = "."
 	}
-	_ = os.Chmod(path, 0o600)
+	tmp, terr := os.CreateTemp(dir, ".ticket-key-*.tmp")
+	if terr != nil {
+		return nil, fmt.Errorf("policy: create temp ticket signing key in %s: %w", dir, terr)
+	}
+	tmpPath := tmp.Name()
+	cleanupTmp := func() {
+		_ = tmp.Close()
+		_ = os.Remove(tmpPath)
+	}
+	if cerr := tmp.Chmod(0o600); cerr != nil {
+		cleanupTmp()
+		return nil, fmt.Errorf("policy: chmod temp ticket signing key: %w", cerr)
+	}
+	if _, werr := tmp.Write(pemBytes); werr != nil {
+		cleanupTmp()
+		return nil, fmt.Errorf("policy: write temp ticket signing key: %w", werr)
+	}
+	if serr := tmp.Sync(); serr != nil {
+		cleanupTmp()
+		return nil, fmt.Errorf("policy: sync temp ticket signing key: %w", serr)
+	}
+	if cerr := tmp.Close(); cerr != nil {
+		_ = os.Remove(tmpPath)
+		return nil, fmt.Errorf("policy: close temp ticket signing key: %w", cerr)
+	}
+	if rerr := os.Rename(tmpPath, path); rerr != nil {
+		_ = os.Remove(tmpPath)
+		return nil, fmt.Errorf("policy: atomically persist ticket signing key %s: %w", path, rerr)
+	}
 	return NewTicketSigner(pub, priv, clk)
 }
 
@@ -244,9 +274,13 @@ func (e *Engine) IssueTicketWithEpoch(
 	}
 	isOwner := ownerID != uuid.Nil && ownerID == subjectID
 	hasWildcardAllow := false
+	hasWildcardDeny := false
 	for _, r := range candidates {
 		if r.Action == "*" && r.Effect == store.PolicyEffectAllow {
 			hasWildcardAllow = true
+		}
+		if r.Action == "*" && r.Effect == store.PolicyEffectDeny {
+			hasWildcardDeny = true
 		}
 		if r.Action != "*" {
 			actionSet[r.Action] = struct{}{}
@@ -303,18 +337,58 @@ func (e *Engine) IssueTicketWithEpoch(
 		}
 	}
 
-	if !isOwner && len(allowedActions) == 0 {
+	// Never issue a ticket (and never grant an is_owner bypass) when zero actions are allowed
+	// or an explicit Deny * rule applies.
+	effectiveIsOwner := isOwner && !hasWildcardDeny
+	if hasWildcardDeny || len(allowedActions) == 0 {
 		return "", TicketClaims{}, ErrTicketDenied
 	}
 
+	// Collect allow rules that apply to at least one allowed action (including explicit owner rules).
+	var effectiveAllowRules []store.PolicyRule
+	for _, r := range allAllowRules {
+		for _, act := range allowedActions {
+			if ActionMatches(r.Action, act) {
+				effectiveAllowRules = append(effectiveAllowRules, r)
+				break
+			}
+		}
+	}
+
 	var topCond Conditions
-	if !isOwner && len(allAllowRules) > 0 {
-		topCond, _ = e.intersectConditionsForDomain(ctx, domain, allAllowRules)
+	if len(effectiveAllowRules) > 0 {
+		if inter, ok := e.intersectConditionsForDomain(ctx, domain, effectiveAllowRules); ok {
+			topCond = inter
+		} else {
+			// Cross-action condition intersection failed (e.g., distinct actions carry disjoint
+			// paths or CIDRs). Preserve exact per-action conditions in claims.Rules and emit a
+			// conservative summary that never drops readonly=true or pretends to be unrestricted.
+			topCond = buildConservativeSummaryConditions(effectiveAllowRules)
+		}
+	}
+
+	// Embed the calling user's active nodes' device_net_ids so downstream PEPs can
+	// cryptographically bind cross-user tickets to the caller's device identity.
+	var subjectDeviceNetIDs []string
+	if e.db != nil && subjectID != uuid.Nil {
+		var callerNodes []store.Node
+		if qerr := e.db.WithContext(ctx).
+			Select("device_net_id").
+			Where("owner_id = ? AND status = ?", subjectID, store.NodeStatusActive).
+			Order("device_net_id ASC").
+			Find(&callerNodes).Error; qerr == nil && len(callerNodes) > 0 {
+			subjectDeviceNetIDs = make([]string, 0, len(callerNodes))
+			for _, cn := range callerNodes {
+				if dn := strings.TrimSpace(cn.DeviceNetID); dn != "" {
+					subjectDeviceNetIDs = append(subjectDeviceNetIDs, dn)
+				}
+			}
+		}
 	}
 
 	summaryDecision := EvalDecision{
-		Allowed:    isOwner || len(allowedActions) > 0,
-		IsOwner:    isOwner,
+		Allowed:    len(allowedActions) > 0,
+		IsOwner:    effectiveIsOwner,
 		Conditions: topCond,
 	}
 
@@ -332,7 +406,7 @@ func (e *Engine) IssueTicketWithEpoch(
 			Deny:       append([]string(nil), deniedActions...),
 			Rules:      append([]TicketActionRule(nil), actionRules...),
 			Conditions: topCond,
-			IsOwner:    isOwner,
+			IsOwner:    effectiveIsOwner,
 		}
 		if err := handler.EnrichTicket(ctx, tReq, summaryDecision, enriched); err != nil {
 			return "", TicketClaims{}, err
@@ -344,17 +418,18 @@ func (e *Engine) IssueTicketWithEpoch(
 
 	exp := now.Add(ttl)
 	claims := TicketClaims{
-		Domain:          domain,
-		NodeID:          nodeID.String(),
-		OwnerID:         ownerID.String(),
-		IsOwner:         isOwner,
-		RevocationEpoch: revocationEpoch,
-		SessionID:       sessionID,
-		Allow:           allowedActions,
-		Deny:            deniedActions,
-		Conditions:      topCond,
-		Rules:           actionRules,
-		DomainClaims:    enriched,
+		Domain:              domain,
+		NodeID:              nodeID.String(),
+		OwnerID:             ownerID.String(),
+		IsOwner:             effectiveIsOwner,
+		RevocationEpoch:     revocationEpoch,
+		SubjectDeviceNetIDs: subjectDeviceNetIDs,
+		SessionID:           sessionID,
+		Allow:               allowedActions,
+		Deny:                deniedActions,
+		Conditions:          topCond,
+		Rules:               actionRules,
+		DomainClaims:        enriched,
 		RegisteredClaims: jwt.RegisteredClaims{
 			ID:        store.NewUUIDv7().String(),
 			Subject:   subjectID.String(),
@@ -367,4 +442,139 @@ func (e *Engine) IssueTicketWithEpoch(
 		return "", TicketClaims{}, err
 	}
 	return signed, claims, nil
+}
+
+// buildConservativeSummaryConditions produces a safe top-level Conditions summary when
+// cross-action intersection fails across multiple distinct allowed actions:
+//   - readonly=true is ALWAYS preserved if any allow rule enforces it;
+//   - max_connections takes the strictest minimum positive bound;
+//   - non-conflicting fields (paths, allowed_cidrs, allowed_ports, session_ids) are kept if
+//     their per-field intersection succeeds, and omitted when disjoint across actions;
+//   - per_action_conditions=true is marked in Extra so PEPs never misread omitted conflicting
+//     fields as unrestricted wildcards (authoritative per-action conditions remain in claims.Rules).
+func buildConservativeSummaryConditions(rules []store.PolicyRule) Conditions {
+	var out Conditions
+	out.Extra = map[string]any{"per_action_conditions": true}
+
+	var (
+		hasPaths    bool
+		pathsOK     = true
+		pathSet     []string
+		hasSessions bool
+		sessionsOK  = true
+		sessionSet  map[string]struct{}
+		hasCIDRs    bool
+		cidrsOK     = true
+		cidrRules   []Conditions
+		hasPorts    bool
+		portsOK     = true
+		portRules   []Conditions
+		hasMaxConn  bool
+		maxConn     int
+	)
+
+	for _, r := range rules {
+		c := parseConditions(r.Conditions)
+		if c.ReadOnly != nil && *c.ReadOnly {
+			t := true
+			out.ReadOnly = &t
+		}
+		if c.MaxConnections != nil && *c.MaxConnections > 0 {
+			if !hasMaxConn || *c.MaxConnections < maxConn {
+				hasMaxConn = true
+				maxConn = *c.MaxConnections
+			}
+		}
+		if len(c.Paths) > 0 && pathsOK {
+			cleaned := normalizePaths(c.Paths)
+			if !hasPaths {
+				hasPaths = true
+				pathSet = cleaned
+			} else {
+				pathSet = intersectPathPrefixes(pathSet, cleaned)
+				if len(pathSet) == 0 {
+					pathsOK = false
+				}
+			}
+		}
+		if rs := collectSessions(c); len(rs) > 0 && sessionsOK {
+			if !hasSessions {
+				hasSessions = true
+				sessionSet = rs
+			} else {
+				next := make(map[string]struct{})
+				for sid := range sessionSet {
+					if _, ok := rs[sid]; ok {
+						next[sid] = struct{}{}
+					}
+				}
+				sessionSet = next
+				if len(sessionSet) == 0 {
+					sessionsOK = false
+				}
+			}
+		}
+		if len(c.AllowedCIDRs) > 0 {
+			hasCIDRs = true
+			cidrRules = append(cidrRules, Conditions{AllowedCIDRs: c.AllowedCIDRs})
+		}
+		if len(c.AllowedPorts) > 0 {
+			hasPorts = true
+			portRules = append(portRules, Conditions{AllowedPorts: c.AllowedPorts})
+		}
+	}
+
+	if hasPaths && pathsOK {
+		out.Paths = pathSet
+	}
+	if hasSessions && sessionsOK && len(sessionSet) > 0 {
+		sids := make([]string, 0, len(sessionSet))
+		for sid := range sessionSet {
+			sids = append(sids, sid)
+		}
+		sort.Strings(sids)
+		out.SessionIDs = sids
+		if len(sids) == 1 {
+			out.SessionID = sids[0]
+		}
+	}
+	if hasCIDRs {
+		acc := cidrRules[0]
+		if norm, ok := IntersectConditions(acc, acc); ok {
+			acc = norm
+			for _, next := range cidrRules[1:] {
+				merged, ok2 := IntersectConditions(acc, next)
+				if !ok2 {
+					cidrsOK = false
+					break
+				}
+				acc = merged
+			}
+			if cidrsOK {
+				out.AllowedCIDRs = acc.AllowedCIDRs
+			}
+		}
+	}
+	if hasPorts {
+		acc := portRules[0]
+		if norm, ok := IntersectConditions(acc, acc); ok {
+			acc = norm
+			for _, next := range portRules[1:] {
+				merged, ok2 := IntersectConditions(acc, next)
+				if !ok2 {
+					portsOK = false
+					break
+				}
+				acc = merged
+			}
+			if portsOK {
+				out.AllowedPorts = acc.AllowedPorts
+			}
+		}
+	}
+	if hasMaxConn {
+		mc := maxConn
+		out.MaxConnections = &mc
+	}
+	return out
 }

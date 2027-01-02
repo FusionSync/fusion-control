@@ -240,7 +240,35 @@ func (s *Service) Setup(ctx context.Context, username, password, displayName str
 	return created, tok, exp, nil
 }
 
+const (
+	minPairingCodeTTL   = 30 * time.Second
+	maxPairingCodeTTL   = 30 * time.Minute
+	maxPairingAccessTTL = 24 * time.Hour
+)
+
+var (
+	dummyBcryptOnce sync.Once
+	dummyBcryptHash []byte
+)
+
+func getDummyBcryptHash() []byte {
+	dummyBcryptOnce.Do(func() {
+		h, err := bcrypt.GenerateFromPassword([]byte("fusion-dummy-timing-equalizer"), bcrypt.DefaultCost)
+		if err == nil {
+			dummyBcryptHash = h
+		}
+	})
+	return dummyBcryptHash
+}
+
+// TokenTTL returns the configured default access token TTL.
+func (s *Service) TokenTTL() time.Duration {
+	return s.tokenTTL
+}
+
 // Login authenticates a local user by username + password using bcrypt.
+// Runs a dummy bcrypt comparison on unknown users and checks credentials before
+// disabled status to normalize timing and avoid leaking account state to unauthenticated callers.
 func (s *Service) Login(ctx context.Context, username, password string) (store.User, string, time.Time, error) {
 	username = strings.TrimSpace(username)
 	if username == "" || password == "" {
@@ -251,15 +279,24 @@ func (s *Service) Login(ctx context.Context, username, password string) (store.U
 		Where("auth_provider = ? AND username = ?", store.AuthProviderLocal, username).
 		First(&u).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
+			if dh := getDummyBcryptHash(); len(dh) > 0 {
+				_ = bcrypt.CompareHashAndPassword(dh, []byte(password))
+			}
 			return store.User{}, "", time.Time{}, ErrInvalidCredential
 		}
 		return store.User{}, "", time.Time{}, err
 	}
+	if u.PasswordHash == nil {
+		if dh := getDummyBcryptHash(); len(dh) > 0 {
+			_ = bcrypt.CompareHashAndPassword(dh, []byte(password))
+		}
+		return store.User{}, "", time.Time{}, ErrInvalidCredential
+	}
+	if bcrypt.CompareHashAndPassword([]byte(*u.PasswordHash), []byte(password)) != nil {
+		return store.User{}, "", time.Time{}, ErrInvalidCredential
+	}
 	if u.Status != store.UserStatusActive {
 		return store.User{}, "", time.Time{}, ErrUserDisabled
-	}
-	if u.PasswordHash == nil || bcrypt.CompareHashAndPassword([]byte(*u.PasswordHash), []byte(password)) != nil {
-		return store.User{}, "", time.Time{}, ErrInvalidCredential
 	}
 	tok, exp, err := s.IssueToken(u, "", s.tokenTTL)
 	if err != nil {
@@ -268,7 +305,7 @@ func (s *Service) Login(ctx context.Context, username, password string) (store.U
 	return u, tok, exp, nil
 }
 
-// ChangePassword lets a local user change their own password.
+// ChangePassword lets a local user change their own password and revokes all active refresh sessions.
 func (s *Service) ChangePassword(ctx context.Context, userID uuid.UUID, oldPassword, newPassword string) error {
 	if len(newPassword) < 6 {
 		return errors.New("new password must be at least 6 characters")
@@ -291,14 +328,17 @@ func (s *Service) ChangePassword(ctx context.Context, userID uuid.UUID, oldPassw
 		return err
 	}
 	hashStr := string(hashBytes)
-	return s.db.WithContext(ctx).Model(&u).Updates(map[string]any{
+	if err := s.db.WithContext(ctx).Model(&u).Updates(map[string]any{
 		"password_hash": hashStr,
 		"updated_by":    userID,
 		"updated_at":    s.clk.Now().UTC(),
-	}).Error
+	}).Error; err != nil {
+		return err
+	}
+	return s.RevokeAllUserSessions(ctx, userID)
 }
 
-// ResetPassword lets an admin reset a local user's password.
+// ResetPassword lets an admin reset a local user's password and revokes all active refresh sessions.
 func (s *Service) ResetPassword(ctx context.Context, actorID, targetID uuid.UUID, newPassword string) error {
 	if len(newPassword) < 6 {
 		return errors.New("new password must be at least 6 characters")
@@ -318,11 +358,14 @@ func (s *Service) ResetPassword(ctx context.Context, actorID, targetID uuid.UUID
 		return err
 	}
 	hashStr := string(hashBytes)
-	return s.db.WithContext(ctx).Model(&u).Updates(map[string]any{
+	if err := s.db.WithContext(ctx).Model(&u).Updates(map[string]any{
 		"password_hash": hashStr,
 		"updated_by":    actorID,
 		"updated_at":    s.clk.Now().UTC(),
-	}).Error
+	}).Error; err != nil {
+		return err
+	}
+	return s.RevokeAllUserSessions(ctx, targetID)
 }
 
 // CreateLocalUser creates a local user with bcrypt password hash.
@@ -762,12 +805,19 @@ func (s *Service) bindBootstrapKey(ctx context.Context, key, userSub, display st
 }
 
 // StartPairing generates a short-lived one-time pairing code (XXXX-YYYY).
+// Pairing code TTL is strictly clamped to [30s, 1800s] (default 5m).
 func (s *Service) StartPairing(ctx context.Context, userID uuid.UUID, ttl time.Duration) (PairingCode, error) {
 	if userID == uuid.Nil {
 		return PairingCode{}, ErrUnauthenticated
 	}
 	if ttl <= 0 {
 		ttl = 5 * time.Minute
+	}
+	if ttl < minPairingCodeTTL {
+		ttl = minPairingCodeTTL
+	}
+	if ttl > maxPairingCodeTTL {
+		ttl = maxPairingCodeTTL
 	}
 	code, err := generatePairingCode()
 	if err != nil {
@@ -784,6 +834,7 @@ func (s *Service) StartPairing(ctx context.Context, userID uuid.UUID, ttl time.D
 }
 
 // ExchangePairingCode exchanges a one-time pairing code for a signed node JWT.
+// Issued access token TTL is strictly clamped to min(s.tokenTTL, 24h).
 func (s *Service) ExchangePairingCode(ctx context.Context, code, nodeSubject string, ttl time.Duration) (string, Principal, error) {
 	code = strings.ToUpper(strings.TrimSpace(code))
 	if code == "" {
@@ -801,8 +852,12 @@ func (s *Service) ExchangePairingCode(ctx context.Context, code, nodeSubject str
 	if err != nil || u.Status != store.UserStatusActive {
 		return "", Principal{}, ErrInvalidPairing
 	}
-	if ttl <= 0 {
-		ttl = 7 * 24 * time.Hour
+	maxTTL := s.tokenTTL
+	if maxTTL <= 0 || maxTTL > maxPairingAccessTTL {
+		maxTTL = maxPairingAccessTTL
+	}
+	if ttl <= 0 || ttl > maxTTL {
+		ttl = maxTTL
 	}
 	tok, exp, err := s.IssueToken(u, strings.TrimSpace(nodeSubject), ttl)
 	if err != nil {

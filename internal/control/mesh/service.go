@@ -142,6 +142,7 @@ type ConnectionReportInput struct {
 	SrcOwnerID    uuid.UUID
 	DstNodeID     uuid.UUID
 	DstOwnerID    uuid.UUID
+	ScopeOwnerID  *uuid.UUID
 	Capability    string
 	PathKind      string
 	RelayEndpoint string
@@ -252,14 +253,31 @@ func (s *Service) OnRegister(fn func(ctx context.Context, ev OnRegisterEvent)) {
 }
 
 // Challenge issues a single-use 32-byte random nonce (valid 2 minutes).
-func (s *Service) Challenge(_ context.Context, p auth.Principal) (nonce []byte, expiresAt time.Time, err error) {
+// Uses the shared ChallengeStore (Redis when configured) so multi-replica deployments
+// verify challenges across instances, falling back to in-memory storage otherwise.
+func (s *Service) Challenge(ctx context.Context, p auth.Principal) (nonce []byte, expiresAt time.Time, err error) {
 	nonce = make([]byte, 32)
 	if _, err = rand.Read(nonce); err != nil {
 		return nil, time.Time{}, err
 	}
 	now := s.clk.Now().UTC()
-	expiresAt = now.Add(2 * time.Minute)
+	ttl := 2 * time.Minute
+	expiresAt = now.Add(ttl)
 	key := base64.StdEncoding.EncodeToString(nonce)
+
+	if cs, ok := s.presence.(lease.ChallengeStore); ok {
+		payload, _ := json.Marshal(struct {
+			OwnerID   uuid.UUID `json:"ownerId"`
+			ExpiresAt time.Time `json:"expiresAt"`
+		}{
+			OwnerID:   p.UserID,
+			ExpiresAt: expiresAt,
+		})
+		if err := cs.SetChallenge(ctx, key, payload, ttl); err != nil {
+			return nil, time.Time{}, err
+		}
+		return nonce, expiresAt, nil
+	}
 
 	s.mu.Lock()
 	for k, v := range s.challenges {
@@ -276,9 +294,28 @@ func (s *Service) Challenge(_ context.Context, p auth.Principal) (nonce []byte, 
 	return nonce, expiresAt, nil
 }
 
-func (s *Service) consumeChallenge(ownerID uuid.UUID, nonce []byte) error {
+func (s *Service) consumeChallenge(ctx context.Context, ownerID uuid.UUID, nonce []byte) error {
 	key := base64.StdEncoding.EncodeToString(nonce)
 	now := s.clk.Now().UTC()
+
+	if cs, ok := s.presence.(lease.ChallengeStore); ok {
+		raw, found, err := cs.TakeChallenge(ctx, key)
+		if err != nil || !found {
+			return ErrBadProof
+		}
+		var entry struct {
+			OwnerID   uuid.UUID `json:"ownerId"`
+			ExpiresAt time.Time `json:"expiresAt"`
+		}
+		if err := json.Unmarshal(raw, &entry); err != nil {
+			return ErrBadProof
+		}
+		if !now.Before(entry.ExpiresAt) || entry.OwnerID != ownerID {
+			return ErrBadProof
+		}
+		return nil
+	}
+
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	entry, ok := s.challenges[key]
@@ -300,7 +337,7 @@ func (s *Service) Register(ctx context.Context, p auth.Principal, in RegisterInp
 	if err != nil {
 		return store.Node{}, err
 	}
-	if err := s.consumeChallenge(p.UserID, in.Nonce); err != nil {
+	if err := s.consumeChallenge(ctx, p.UserID, in.Nonce); err != nil {
 		return store.Node{}, err
 	}
 	if err := VerifyEd25519Proof(rawPub, in.Nonce, in.Signature); err != nil {
@@ -514,10 +551,12 @@ func (s *Service) VerifyDERPClient(ctx context.Context, nodePublic, matchMode st
 		return false, nil
 	}
 
-	// 1. O(1) indexed lookup on dedicated Curve25519 `derp_public_key` column (active nodes only).
+	// 1. O(1) indexed lookup on dedicated Curve25519 `derp_public_key` column
+	// (requires BOTH nodes.status = 'active' AND owning users.status = 'active').
 	var exactCount int64
 	if err := s.db.WithContext(ctx).Model(&store.Node{}).
-		Where("status = ? AND derp_public_key = ?", store.NodeStatusActive, normHex).
+		Joins("JOIN users ON users.id = nodes.owner_id").
+		Where("nodes.status = ? AND users.status = ? AND nodes.derp_public_key = ?", store.NodeStatusActive, store.UserStatusActive, normHex).
 		Count(&exactCount).Error; err != nil {
 		return false, err
 	}
@@ -525,9 +564,13 @@ func (s *Service) VerifyDERPClient(ctx context.Context, nodePublic, matchMode st
 		return true, nil
 	}
 
-	// 2. Backwards-compatible fallback for legacy extra["derp_node_key"] and optional public_key match.
+	// 2. Backwards-compatible fallback for legacy extra["derp_node_key"] and optional public_key match
+	// (also requiring BOTH nodes.status = 'active' AND users.status = 'active').
 	var activeNodes []store.Node
-	if err := s.db.WithContext(ctx).Where("status = ?", store.NodeStatusActive).Find(&activeNodes).Error; err != nil {
+	if err := s.db.WithContext(ctx).
+		Joins("JOIN users ON users.id = nodes.owner_id").
+		Where("nodes.status = ? AND users.status = ?", store.NodeStatusActive, store.UserStatusActive).
+		Find(&activeNodes).Error; err != nil {
 		return false, err
 	}
 
@@ -862,6 +905,9 @@ func (s *Service) UpdateNode(ctx context.Context, p auth.Principal, id uuid.UUID
 	if n.OwnerID != p.UserID && !p.IsAdmin() {
 		return NodeView{}, ErrForbidden
 	}
+	if n.Status == store.NodeStatusArchived {
+		return NodeView{}, ErrNodeArchived
+	}
 	updates := map[string]any{
 		"updated_by": p.UserID,
 		"updated_at": s.clk.Now().UTC(),
@@ -961,10 +1007,41 @@ func (s *Service) ArchiveNode(ctx context.Context, actorID uuid.UUID, isAdmin bo
 	return s.ToNodeView(ctx, n), nil
 }
 
+func isReservedControlPlaneSignalKind(kind string) bool {
+	k := strings.ToLower(strings.TrimSpace(kind))
+	if k == "" {
+		return false
+	}
+	if k == SignalKindPolicyRevoked || k == SignalKindNodeAccessChanged {
+		return true
+	}
+	return strings.HasPrefix(k, "control.") || strings.HasPrefix(k, "system.")
+}
+
 // SendSignal evaluates policy_rules (domain='mesh', action='connect'), enforces truthful
-// allow_remote_access, checks WakeHook for offline/suspended nodes linked via instances.node_id,
+// allow_remote_access, rejects reserved control-plane signal kinds and spoofed source identities,
+// checks WakeHook for offline/suspended nodes linked via instances.node_id,
 // and delivers over WebSocket Hub.
 func (s *Service) SendSignal(ctx context.Context, p auth.Principal, fromIdent, toIdent, toBootID, kind string, payload json.RawMessage) (WakeResult, error) {
+	if isReservedControlPlaneSignalKind(kind) {
+		return WakeResult{Rejected: true, Reason: "reserved_signal_kind"}, fmt.Errorf("%w: reserved control-plane signal kind %q", ErrForbidden, strings.TrimSpace(kind))
+	}
+
+	fromTrim := strings.TrimSpace(fromIdent)
+	if fromTrim == "" || strings.EqualFold(fromTrim, "control-plane") {
+		return WakeResult{Rejected: true, Reason: "invalid_source_node"}, fmt.Errorf("%w: invalid source node identity", ErrForbidden)
+	}
+	srcNode, serr := s.ResolveNode(ctx, fromTrim)
+	if serr != nil {
+		return WakeResult{Rejected: true, Reason: "unknown_source_node"}, fmt.Errorf("%w: source node not found", ErrForbidden)
+	}
+	if srcNode.Status != store.NodeStatusActive {
+		return WakeResult{Rejected: true, Reason: "source_node_archived"}, ErrNodeArchived
+	}
+	if srcNode.OwnerID != p.UserID {
+		return WakeResult{Rejected: true, Reason: "source_node_not_owned"}, fmt.Errorf("%w: source node is not owned by caller", ErrForbidden)
+	}
+
 	target, err := s.ResolveNode(ctx, toIdent)
 	if err != nil {
 		return WakeResult{}, ErrNodeNotFound
@@ -1144,10 +1221,11 @@ func (s *Service) RecordConnection(ctx context.Context, in ConnectionReportInput
 	// If closing an existing active connection_id, update that row in place (preserving started_at partition key).
 	if in.Status == store.ConnStatusClosed {
 		var existing store.ConnectionRecord
-		err := s.db.WithContext(ctx).
-			Where("connection_id = ?", in.ConnectionID).
-			Order("started_at DESC").
-			First(&existing).Error
+		q := s.db.WithContext(ctx).Where("connection_id = ?", in.ConnectionID)
+		if in.ScopeOwnerID != nil {
+			q = q.Where("src_owner_id = ? OR dst_owner_id = ?", *in.ScopeOwnerID, *in.ScopeOwnerID)
+		}
+		err := q.Order("started_at DESC").First(&existing).Error
 		if err == nil {
 			ended := now
 			if in.EndedAt != nil {
@@ -1164,9 +1242,12 @@ func (s *Service) RecordConnection(ctx context.Context, in ConnectionReportInput
 			if in.RelayEndpoint != "" {
 				updates["relay_endpoint"] = in.RelayEndpoint
 			}
-			if uerr := s.db.WithContext(ctx).Model(&store.ConnectionRecord{}).
-				Where("id = ? AND started_at = ?", existing.ID, existing.StartedAt).
-				Updates(updates).Error; uerr != nil {
+			updateQ := s.db.WithContext(ctx).Model(&store.ConnectionRecord{}).
+				Where("id = ? AND started_at = ?", existing.ID, existing.StartedAt)
+			if in.ScopeOwnerID != nil {
+				updateQ = updateQ.Where("src_owner_id = ? OR dst_owner_id = ?", *in.ScopeOwnerID, *in.ScopeOwnerID)
+			}
+			if uerr := updateQ.Updates(updates).Error; uerr != nil {
 				return store.ConnectionRecord{}, uerr
 			}
 			existing.Status = store.ConnStatusClosed
@@ -1177,6 +1258,14 @@ func (s *Service) RecordConnection(ctx context.Context, in ConnectionReportInput
 			}
 			s.notifyConnection(ctx, existing)
 			return existing, nil
+		}
+		if in.ScopeOwnerID != nil && errors.Is(err, gorm.ErrRecordNotFound) {
+			var otherCount int64
+			if cerr := s.db.WithContext(ctx).Model(&store.ConnectionRecord{}).
+				Where("connection_id = ?", in.ConnectionID).
+				Count(&otherCount).Error; cerr == nil && otherCount > 0 {
+				return store.ConnectionRecord{}, fmt.Errorf("%w: cannot close another user's connection", ErrForbidden)
+			}
 		}
 	}
 
@@ -1240,7 +1329,13 @@ func (s *Service) ReportMeshAudit(ctx context.Context, p auth.Principal, rep mes
 
 	srcNode, err := s.ResolveNode(ctx, rep.TerminalID)
 	srcID, srcOwner := uuid.Nil, p.UserID
-	if err == nil {
+	if !p.IsAdmin() {
+		if err != nil || srcNode.OwnerID != p.UserID {
+			return store.ConnectionRecord{}, fmt.Errorf("%w: source node is not owned by caller", ErrForbidden)
+		}
+		srcID = srcNode.ID
+		srcOwner = p.UserID
+	} else if err == nil {
 		srcID = srcNode.ID
 		srcOwner = srcNode.OwnerID
 	}
@@ -1256,7 +1351,16 @@ func (s *Service) ReportMeshAudit(ctx context.Context, p auth.Principal, rep mes
 			dstOwner = dstNode.OwnerID
 		} else if parsed, perr := uuid.Parse(dstIdent); perr == nil {
 			dstID = parsed
+			if !p.IsAdmin() {
+				dstOwner = uuid.Nil
+			}
 		}
+	}
+
+	var scopeOwner *uuid.UUID
+	if !p.IsAdmin() {
+		uid := p.UserID
+		scopeOwner = &uid
 	}
 
 	status := store.ConnStatusActive
@@ -1283,6 +1387,7 @@ func (s *Service) ReportMeshAudit(ctx context.Context, p auth.Principal, rep mes
 		SrcOwnerID:    srcOwner,
 		DstNodeID:     dstID,
 		DstOwnerID:    dstOwner,
+		ScopeOwnerID:  scopeOwner,
 		Capability:    detail.Capability,
 		PathKind:      detail.PathKind,
 		RelayEndpoint: detail.RelayEndpoint,

@@ -92,12 +92,15 @@ asyncio.run(main())
 ## Resource Coverage
 
 - `client.healthz()`, `client.readyz()`, `client.list_console_modules()`
-- `client.auth`: `setup_status`, `setup`, `login`, `me`, `change_password`
-- `client.users`: `list`, `create`, `get`, `update`, `reset_password`, `upsert_external`
-- `client.nodes`: `list`, `get`, `update`, `archive`, `start_pairing`, `exchange_pairing`
-- `client.relays`: `list`, `create`, `update`, `delete`
-- `client.connections`: `list`, `report`
-- `client.policies`: `list`, `create`, `update`, `delete`, `list_capabilities`, `register_capability`, `issue_ticket`
+- `client.auth`: `setup_status`, `setup`, `login`, `refresh`, `logout`, `me`, `change_password`, `start_device_auth`, `poll_device_auth`, `approve_device_auth`, `create_preauth_key`, `list_preauth_keys`, `revoke_preauth_key`, `exchange_preauth_key`, `exchange_external_token`
+- `client.users`: `list`, `create`, `get`, `update`, `reset_password`, `get_external`, `upsert_external`
+- `client.nodes`: `list`, `get`, `update`, `set_remote_access`, `archive`, `start_pairing`, `exchange_pairing`, `mesh_challenge`, `mesh_register`, `mesh_endpoints`, `mesh_ready`, `mesh_token`, `mesh_ice_servers`, `mesh_devices`, `mesh_signal`, `mesh_close`, `mesh_audit_report`
+- `client.relays`: `list`, `create`, `update`, `delete`, `probe`
+- `client.connections`: `list`, `summary`, `report`
+- `client.policies`: `list`, `create`, `update`, `delete`, `list_capabilities`, `register_capability`, `get_public_key`, `issue_ticket`
+- `client.webhooks`: `list`, `create`, `update`, `delete`, `test`, `list_deliveries`
+- `client.instances` & `client.hosts`: optional compute module APIs (when `FUSION_MODULE_COMPUTE=true`)
+- `HMACWebhookVerifier`: constant-time HMAC-SHA256 webhook signature and timestamp skew verification
 
 ## Running Tests
 

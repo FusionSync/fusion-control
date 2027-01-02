@@ -47,7 +47,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         return;
       }
       const token = getStoredToken();
-      if (!token) {
+      const refreshToken = getStoredRefreshToken();
+      if (!token && !refreshToken) {
         setUser(null);
         return;
       }
@@ -56,6 +57,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setUser(me);
       } catch {
         setStoredToken(null);
+        setStoredRefreshToken(null);
         setUser(null);
       }
     } catch {

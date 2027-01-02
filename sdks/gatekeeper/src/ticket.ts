@@ -47,6 +47,7 @@ export interface PolicyTicketClaims {
   readonly rules?: readonly PolicyTicketActionRule[];
   readonly domain_claims?: Readonly<Record<string, unknown>>;
   readonly revocation_epoch?: number;
+  readonly subject_device_net_ids?: readonly string[];
   readonly iat?: number;
   readonly nbf?: number;
   readonly exp: number;

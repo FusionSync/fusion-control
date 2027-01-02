@@ -50,19 +50,6 @@ import type {
 } from '../types';
 import { formatDateTime, formatRelativeTime, getErrorMessage, shortId } from '../utils/format';
 
-function isPauseRule(rule: PolicyRuleView, nodeId: string): boolean {
-  return (
-    rule.source === 'owner' &&
-    rule.domain === 'mesh' &&
-    rule.subjectType === 'any' &&
-    rule.subjectId === '*' &&
-    rule.resourceType === 'node' &&
-    rule.resourceId === nodeId &&
-    rule.action === 'connect' &&
-    rule.effect === 'deny'
-  );
-}
-
 function isBanRule(rule: PolicyRuleView, nodeId: string): boolean {
   return (
     rule.source === 'admin' &&
@@ -74,6 +61,13 @@ function isBanRule(rule: PolicyRuleView, nodeId: string): boolean {
     rule.action === '*' &&
     rule.effect === 'deny'
   );
+}
+
+function formatRuleDomainAction(domain: string, action: string): string {
+  if (domain && action.startsWith(`${domain}:`)) {
+    return action;
+  }
+  return `${domain}:${action}`;
 }
 
 function extractReason(rule: PolicyRuleView): string {
@@ -196,10 +190,7 @@ export function NodesPage() {
     });
   }, [nodes, search, formatOwner]);
 
-  const activePauseRule = useMemo(
-    () => (selectedNode ? drawerPolicies.find((r) => isPauseRule(r, selectedNode.id)) ?? null : null),
-    [drawerPolicies, selectedNode],
-  );
+  const isRemoteAccessOff = selectedNode?.allowRemoteAccess === false;
 
   const activeBanRule = useMemo(
     () => (selectedNode ? drawerPolicies.find((r) => isBanRule(r, selectedNode.id)) ?? null : null),
@@ -234,32 +225,23 @@ export function NodesPage() {
     if (!selectedNode) return;
     setActionBusy(true);
     try {
-      if (activePauseRule) {
-        await api.deletePolicy(activePauseRule.id);
+      const nextAllow = selectedNode.allowRemoteAccess === false;
+      const updated = await api.setNodeRemoteAccess(selectedNode.id, nextAllow);
+      setNodes((prev) => prev.map((n) => (n.id === updated.id ? updated : n)));
+      if (nextAllow) {
         notifications.show({
           title: t('nodes.toastResumed'),
           message: t('nodes.toastResumedMsg', { name: selectedNode.displayName }),
           color: 'teal',
         });
       } else {
-        await api.upsertPolicy({
-          source: 'owner',
-          domain: 'mesh',
-          subjectType: 'any',
-          subjectId: '*',
-          resourceType: 'node',
-          resourceId: selectedNode.id,
-          action: 'connect',
-          effect: 'deny',
-          extra: { reason: 'remote_access_paused' },
-        });
         notifications.show({
           title: t('nodes.toastPaused'),
           message: t('nodes.toastPausedMsg', { name: selectedNode.displayName }),
           color: 'yellow',
         });
       }
-      await Promise.all([loadDrawerPolicies(selectedNode.id), loadData()]);
+      await loadData();
     } catch (err) {
       notifications.show({
         title: t('nodes.toastActionFailed'),
@@ -446,7 +428,7 @@ export function NodesPage() {
             </Table.Thead>
             <Table.Tbody>
               {filteredNodes.map((node) => {
-                const paused = allNodePolicies.some((r) => isPauseRule(r, node.id));
+                const remoteOff = node.allowRemoteAccess === false;
                 const banned = allNodePolicies.some((r) => isBanRule(r, node.id));
                 const online = node.presence === 'online';
                 return (
@@ -465,9 +447,9 @@ export function NodesPage() {
                             {t('nodes.badgeBanned')}
                           </Badge>
                         )}
-                        {paused && (
+                        {remoteOff && (
                           <Badge size="xs" color="yellow" variant="light">
-                            {t('nodes.badgePaused')}
+                            {t('nodes.badgeRemoteAccessOff')}
                           </Badge>
                         )}
                       </Group>
@@ -550,7 +532,7 @@ export function NodesPage() {
               </Alert>
             )}
 
-            {activePauseRule && (
+            {isRemoteAccessOff && (
               <Alert
                 color="yellow"
                 variant="light"
@@ -600,11 +582,13 @@ export function NodesPage() {
                   variant="default"
                   loading={actionBusy}
                   leftSection={
-                    activePauseRule ? <PlayCircle size={13} /> : <PauseCircle size={13} />
+                    isRemoteAccessOff ? <PlayCircle size={13} /> : <PauseCircle size={13} />
                   }
                   onClick={() => void handleTogglePause()}
                 >
-                  {activePauseRule ? t('nodes.resumeRemoteAccess') : t('nodes.pauseRemoteAccess')}
+                  {isRemoteAccessOff
+                    ? t('nodes.resumeRemoteAccess')
+                    : t('nodes.pauseRemoteAccess')}
                 </Button>
                 {isAdmin &&
                   (activeBanRule ? (
@@ -799,7 +783,7 @@ export function NodesPage() {
                                 {rule.source}
                               </Badge>
                               <Code fz="xs">
-                                {rule.domain}:{rule.action}
+                                {formatRuleDomainAction(rule.domain, rule.action)}
                               </Code>
                             </Group>
                             <Text size="xs" c="#475569">

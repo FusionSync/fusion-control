@@ -17,7 +17,7 @@ flowchart TB
     L4["L4: api, console<br/>Gin routes, auth, /console SPA + /v1/console/modules"]
     L3["L3: mesh, policy, ice<br/>Node registry, signaling, Policy Engine, DERP/ICE"]
     L2["L2: auth, signal<br/>Local/External JWT + pairing, gorilla/websocket hub"]
-    L1["L1: store, lease, config, i18n<br/>5-table GORM + goose/v3, Redis/Memory, env loader, go-i18n"]
+    L1["L1: store, lease, config, i18n<br/>11-table GORM + goose/v3, Redis/Memory, env loader, go-i18n"]
   end
 
   L0["L0: internal/pkg/{clock,lifecycle} & pkg/sdk/{controlv1,meshv1}"]
@@ -62,11 +62,12 @@ flowchart TB
 | `internal/control/signal` | `gorilla/websocket` signaling hub keyed by `node_id` with optional Redis Pub/Sub cross-replica fan-out, real-time `policy.revoked` / `node.access_changed` push, and immediate policy-violation disconnect (`1008`). |
 | `internal/control/webhook` | Async signed HMAC-SHA256 webhook dispatcher (`X-Fusion-Webhook-Id`, `X-Fusion-Webhook-Timestamp`, `X-Fusion-Webhook-Signature`), default-deny SSRF validator with `FUSION_WEBHOOK_ALLOW_PRIVATE_CIDRS`, static env bootstrap, exponential backoff retries, and dead-letter delivery logs. |
 | `internal/control/store` | PostgreSQL 16 + pure-Go SQLite GORM connector, embedded `goose/v3` core migrations, `MigrateFS` for isolated module migrations, and AES-256-GCM cipher. |
-| `internal/control/lease` | `go-redis/v9` and in-memory implementations of distributed `Store` (fenced epoch leases), `PresenceStore`, and `PairingStore`. |
+| `internal/control/lease` | `go-redis/v9` and in-memory implementations of distributed `Store` (fenced epoch leases), `PresenceStore`, `PairingStore`, and `ChallengeStore`. |
+| `deploy/compose-connectivity` | Self-contained bare-IP single-port pure-connectivity stack (`nginx` + Tailscale `derper` + `fusion-control` + PostgreSQL 16 + Redis 7). |
 
 ## 2. Data Model and Invariants
 
-### Core Connectivity, Auth & Webhook Schema (Always Migrated — 10 Core Tables)
+### Core Connectivity, Auth & Webhook Schema (Always Migrated — 11 Core Tables)
 
 1. **`users`**: `auth_provider` + `auth_subject` unique pair; SQL `CHECK (auth_provider = 'local' OR password_hash IS NULL)`.
 2. **`nodes`**: `public_key` must be exactly 32 raw Ed25519 bytes; `device_net_id = "dn_" + hex(sha256(public_key))[:32]`; persisted truthful `allow_remote_access`, indexed Curve25519 `derp_public_key` (ADR-0004 closure), and monotonic `revocation_epoch`. **Invariant**: retired nodes are ONLY marked `status = 'archived'` and never hard-deleted.
@@ -78,10 +79,11 @@ flowchart TB
 8. **`auth_preauth_keys`**: persistent SHA-256 hashed headless/self-hosted onboarding keys (`prefix`, `reusable`, `used_count`, `expires_at`, `revoked_at`).
 9. **`webhook_subscriptions`**: admin-managed signed webhook targets (`url`, AES-256-GCM `secret_encrypted`, `events`, `enabled`, `description`).
 10. **`webhook_deliveries`**: delivery attempt audit and dead-letter tracking (`subscription_id`, `event_id`, `event_type`, `status`, `attempt`, `http_status`, `error`, `next_retry_at`, `delivered_at`).
+11. **`policy_capabilities`**: persisted dynamic capability domain catalogs registered via `POST /v1/policy/capabilities` so custom domains survive restarts and multi-replica deployments.
 
 ### Optional Compute Module Schema (`FUSION_MODULE_COMPUTE=true` — Isolated Table)
 
-11. **`instances`** (migrated via `goose_db_version_compute` only when compute is enabled):
+12. **`instances`** (migrated via `goose_db_version_compute` only when compute is enabled):
    - **Zero foreign keys**: `node_id` is nullable with a partial unique index (`WHERE node_id IS NOT NULL`), auto-backfilled by `OnNodeRegister` when an in-slot node enrolls.
    - `provider IN ('supervisor_slot', 'k8s_container', 'cloud_vm')`; `desired_state IN ('running', 'stopped')`; `phase IN ('pending', 'running', 'suspended', 'stopped', 'error')`.
    - `lease_epoch` is incremented atomically via DB CAS (`WHERE id = ? AND lease_epoch = ?`) and propagated to executors via `southboundv1.Lease.Epoch` for split-brain fencing.
@@ -232,6 +234,6 @@ sequenceDiagram
 - **Depends on**: Nothing in the Fusion repository matrix. External runtime dependencies are PostgreSQL 16 (or SQLite for local dev/tests), optional Redis 7, and optional Tailscale `derper`.
 - **Connectivity Peer**: [`devicenet`](https://github.com/FusionSync/devicenet) implements the endpoint side of `/v1/mesh/devicenet/*` and connects directly to `derper` relays listed in `relay_endpoints`.
 - **Depended on by**:
-  - [`L2 application plugins`](https://github.com/FusionSync/fusion/blob/main/RELATIONSHIPS.md) (L2): consumes REST APIs via `@fusionsync/control-sdk`, registers the `dsh` capability domain dynamically via `POST /v1/policy/capabilities`, and verifies offline tickets from `POST /v1/policy/ticket`.
+  - [`L2 application plugins`](https://github.com/FusionSync/fusion/blob/main/RELATIONSHIPS.md) (L2): consume REST APIs via `@fusionsync/control-sdk`, register custom capability domains dynamically via `POST /v1/policy/capabilities`, and verify offline tickets from `POST /v1/policy/ticket`.
   - [`fusion-supervisor`](https://github.com/FusionSync/fusion-supervisor) (Execution): imports `github.com/FusionSync/fusion-control/pkg/southbound/v1` so `fusion-supervisor` implements the southbound executor API driven by `fusion-control`'s optional compute module (`FUSION_MODULE_COMPUTE=true`).
   - Upstream platforms: consume `@fusionsync/control-sdk`, `fusion-control-sdk`, or `pkg/sdk/controlv1`.

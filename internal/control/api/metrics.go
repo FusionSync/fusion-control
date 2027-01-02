@@ -33,12 +33,27 @@ func newAPIMetrics() *apiMetrics {
 	}
 }
 
+func normalizeMetricMethod(method string) string {
+	switch method {
+	case http.MethodGet,
+		http.MethodHead,
+		http.MethodPost,
+		http.MethodPut,
+		http.MethodPatch,
+		http.MethodDelete,
+		http.MethodOptions:
+		return method
+	default:
+		return "OTHER"
+	}
+}
+
 func (m *apiMetrics) incHTTP(method, path string, status int) {
 	if path == "" {
 		path = "unmatched"
 	}
 	k := httpMetricKey{
-		method: method,
+		method: normalizeMetricMethod(method),
 		path:   path,
 		status: strconv.Itoa(status),
 	}

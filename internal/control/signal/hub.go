@@ -37,6 +37,12 @@ const (
 	redisActionPublish      = "publish"
 	redisActionBroadcastAll = "broadcast_all"
 	redisActionDisconnect   = "disconnect"
+
+	maxWSReadBytes = 64 * 1024
+	wsWriteWait    = 5 * time.Second
+	wsPongWait     = 60 * time.Second
+	wsPingPeriod   = 25 * time.Second
+	wsLiveTTL      = 3 * wsPongWait
 )
 
 type redisSignalMessage struct {
@@ -71,8 +77,18 @@ func (c *wsClient) sendText(data []byte) error {
 	if c.closed {
 		return errors.New("signal: ws closed")
 	}
-	_ = c.conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
+	_ = c.conn.SetWriteDeadline(time.Now().Add(wsWriteWait))
 	return c.conn.WriteMessage(websocket.TextMessage, data)
+}
+
+func (c *wsClient) sendPing() error {
+	c.wmu.Lock()
+	defer c.wmu.Unlock()
+	if c.closed {
+		return errors.New("signal: ws closed")
+	}
+	_ = c.conn.SetWriteDeadline(time.Now().Add(wsWriteWait))
+	return c.conn.WriteMessage(websocket.PingMessage, nil)
 }
 
 func (c *wsClient) closeWithCode(code int, reason string) {
@@ -106,6 +122,7 @@ type Hub struct {
 	onConnectHooks    []func(nodeID uuid.UUID)
 	onDisconnectHooks []func(nodeID uuid.UUID)
 	redisClient       *redis.Client
+	redisPrefix       string
 	redisChan         string
 	redisCancel       context.CancelFunc
 	redisWG           sync.WaitGroup
@@ -212,6 +229,7 @@ func (h *Hub) AttachRedis(ctx context.Context, client *redis.Client, keyPrefix s
 		h.redisCancel()
 	}
 	h.redisClient = client
+	h.redisPrefix = prefix
 	h.redisChan = chName
 	h.redisCancel = cancel
 	h.redisWG.Add(1)
@@ -419,7 +437,8 @@ func (h *Hub) publishLocal(nodeID uuid.UUID, env Envelope) error {
 	for _, c := range failed {
 		becameEmpty := h.unregister(c)
 		c.closeWithCode(websocket.CloseGoingAway, "write_error")
-		if becameEmpty {
+		h.markRedisConnClosed(c)
+		if becameEmpty && !h.hasLiveRemoteConnection(c.nodeID) {
 			h.notifyDisconnect(c.nodeID)
 		}
 	}
@@ -429,6 +448,7 @@ func (h *Hub) publishLocal(nodeID uuid.UUID, env Envelope) error {
 // Disconnect closes all active signaling WS connections for nodeID (e.g. code 1008 on archive
 // or user disable) locally and fans out a Redis Pub/Sub disconnect control message to peers.
 func (h *Hub) Disconnect(nodeID uuid.UUID, closeCode int) int {
+	h.clearRedisLiveNode(nodeID)
 	n := h.disconnectLocal(nodeID, closeCode)
 
 	h.mu.RLock()
@@ -457,9 +477,10 @@ func (h *Hub) disconnectLocal(nodeID uuid.UUID, closeCode int) int {
 	delete(h.subs, nodeID)
 	h.mu.Unlock()
 	for _, c := range m {
+		h.markRedisConnClosed(c)
 		c.closeWithCode(closeCode, "disconnected")
 	}
-	if len(m) > 0 {
+	if len(m) > 0 && !h.hasLiveRemoteConnection(nodeID) {
 		h.notifyDisconnect(nodeID)
 	}
 	return len(m)
@@ -525,37 +546,155 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	conn, err := h.upgrader.Upgrade(w, r, nil)
+	var respHeader http.Header
+	if proto := extractTokenSubprotocol(r); proto != "" {
+		respHeader = http.Header{"Sec-WebSocket-Protocol": []string{proto}}
+	}
+	conn, err := h.upgrader.Upgrade(w, r, respHeader)
 	if err != nil {
 		return
 	}
 
 	client, first := h.register(nodeID, ownerID, conn)
+	h.markRedisConnOpen(client)
 	if first {
 		h.notifyConnect(nodeID)
 	}
+	done := make(chan struct{})
 	defer func() {
+		close(done)
 		becameEmpty := h.unregister(client)
+		h.markRedisConnClosed(client)
 		client.closeWithCode(websocket.CloseNormalClosure, "")
-		if becameEmpty {
+		if becameEmpty && !h.hasLiveRemoteConnection(nodeID) {
 			h.notifyDisconnect(nodeID)
 		}
 	}()
 
+	conn.SetReadLimit(maxWSReadBytes)
+	_ = conn.SetReadDeadline(time.Now().Add(wsPongWait))
+	conn.SetPongHandler(func(string) error {
+		_ = conn.SetReadDeadline(time.Now().Add(wsPongWait))
+		h.markRedisConnOpen(client)
+		return nil
+	})
 	conn.SetPingHandler(func(appData string) error {
+		_ = conn.SetReadDeadline(time.Now().Add(wsPongWait))
+		h.markRedisConnOpen(client)
 		client.wmu.Lock()
 		defer client.wmu.Unlock()
 		if client.closed {
 			return nil
 		}
-		return conn.WriteControl(websocket.PongMessage, []byte(appData), time.Now().Add(5*time.Second))
+		return conn.WriteControl(websocket.PongMessage, []byte(appData), time.Now().Add(wsWriteWait))
 	})
+
+	go func() {
+		ticker := time.NewTicker(wsPingPeriod)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-done:
+				return
+			case <-ticker.C:
+				if err := client.sendPing(); err != nil {
+					return
+				}
+			}
+		}
+	}()
 
 	for {
 		if _, _, err := conn.ReadMessage(); err != nil {
 			return
 		}
+		_ = conn.SetReadDeadline(time.Now().Add(wsPongWait))
 	}
+}
+
+func (h *Hub) redisLiveKey(nodeID uuid.UUID) (client *redis.Client, key string) {
+	h.mu.RLock()
+	rc := h.redisClient
+	prefix := h.redisPrefix
+	h.mu.RUnlock()
+	if rc == nil {
+		return nil, ""
+	}
+	if prefix == "" {
+		prefix = "fusion"
+	}
+	return rc, prefix + ":signal:live:" + nodeID.String()
+}
+
+func (h *Hub) redisConnField(c *wsClient) string {
+	return fmt.Sprintf("%s:%d", h.originID, c.id)
+}
+
+func (h *Hub) markRedisConnOpen(c *wsClient) {
+	rc, key := h.redisLiveKey(c.nodeID)
+	if rc == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	pipe := rc.Pipeline()
+	pipe.HSet(ctx, key, h.redisConnField(c), h.clk.Now().UTC().Unix())
+	pipe.Expire(ctx, key, wsLiveTTL)
+	_, _ = pipe.Exec(ctx)
+}
+
+func (h *Hub) markRedisConnClosed(c *wsClient) {
+	rc, key := h.redisLiveKey(c.nodeID)
+	if rc == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	_ = rc.HDel(ctx, key, h.redisConnField(c)).Err()
+}
+
+func (h *Hub) clearRedisLiveNode(nodeID uuid.UUID) {
+	rc, key := h.redisLiveKey(nodeID)
+	if rc == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	_ = rc.Del(ctx, key).Err()
+}
+
+// hasLiveRemoteConnection reports whether another replica (or local reconnect) still holds
+// an active non-stale signaling WS connection for nodeID in Redis.
+func (h *Hub) hasLiveRemoteConnection(nodeID uuid.UUID) bool {
+	if h.SubscriberCount(nodeID) > 0 {
+		return true
+	}
+	rc, key := h.redisLiveKey(nodeID)
+	if rc == nil {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	entries, err := rc.HGetAll(ctx, key).Result()
+	if err != nil || len(entries) == 0 {
+		return false
+	}
+	cutoff := h.clk.Now().UTC().Add(-wsLiveTTL).Unix()
+	var staleFields []string
+	live := false
+	for field, tsStr := range entries {
+		var ts int64
+		_, _ = fmt.Sscan(tsStr, &ts)
+		if ts > 0 && ts < cutoff {
+			staleFields = append(staleFields, field)
+			continue
+		}
+		live = true
+	}
+	if len(staleFields) > 0 {
+		_ = rc.HDel(ctx, key, staleFields...).Err()
+	}
+	return live
 }
 
 func (h *Hub) register(nodeID, ownerID uuid.UUID, conn *websocket.Conn) (*wsClient, bool) {
@@ -586,20 +725,27 @@ func (h *Hub) unregister(c *wsClient) bool {
 	return false
 }
 
-func extractToken(r *http.Request) string {
-	if q := strings.TrimSpace(r.URL.Query().Get("token")); q != "" {
-		return q
-	}
-	if authz := strings.TrimSpace(r.Header.Get("Authorization")); len(authz) > 7 && strings.EqualFold(authz[:7], "Bearer ") {
-		return strings.TrimSpace(authz[7:])
-	}
+func extractTokenSubprotocol(r *http.Request) string {
 	if proto := r.Header.Get("Sec-WebSocket-Protocol"); proto != "" {
 		for _, p := range strings.Split(proto, ",") {
 			p = strings.TrimSpace(p)
-			if strings.HasPrefix(p, "token.") {
-				return strings.TrimPrefix(p, "token.")
+			if strings.HasPrefix(p, "token.") && len(p) > len("token.") {
+				return p
 			}
 		}
+	}
+	return ""
+}
+
+func extractToken(r *http.Request) string {
+	if authz := strings.TrimSpace(r.Header.Get("Authorization")); len(authz) > 7 && strings.EqualFold(authz[:7], "Bearer ") {
+		return strings.TrimSpace(authz[7:])
+	}
+	if proto := extractTokenSubprotocol(r); proto != "" {
+		return strings.TrimPrefix(proto, "token.")
+	}
+	if q := strings.TrimSpace(r.URL.Query().Get("token")); q != "" {
+		return q
 	}
 	return ""
 }

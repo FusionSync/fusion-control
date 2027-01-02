@@ -27,6 +27,8 @@ export function AuthorizeDevicePage() {
   const [searchParams] = useSearchParams();
 
   const [userCode, setUserCode] = useState((searchParams.get('user_code') ?? '').trim().toUpperCase());
+  const clientName = (searchParams.get('client_name') ?? '').trim();
+  const scope = (searchParams.get('scope') ?? '').trim();
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [decision, setDecision] = useState<'approved' | 'denied' | null>(null);
@@ -70,6 +72,29 @@ export function AuthorizeDevicePage() {
               {t('authorize.subtitle', { account: accountLabel })}
             </Text>
 
+            {(clientName || scope) && (
+              <Paper withBorder p="xs" radius="sm" bg="#f8fafc" style={{ borderColor: '#e2e8f0' }}>
+                <Stack gap={4}>
+                  {clientName && (
+                    <Group justify="space-between" gap="xs">
+                      <Text size="xs" c="#64748b">
+                        {t('authorize.clientLabel')}
+                      </Text>
+                      <Code fz="xs">{clientName}</Code>
+                    </Group>
+                  )}
+                  {scope && (
+                    <Group justify="space-between" gap="xs">
+                      <Text size="xs" c="#64748b">
+                        {t('authorize.scopeLabel')}
+                      </Text>
+                      <Code fz="xs">{scope}</Code>
+                    </Group>
+                  )}
+                </Stack>
+              </Paper>
+            )}
+
             {error && (
               <Alert color="red" variant="light" icon={<AlertCircle size={16} />}>
                 {error}
@@ -95,36 +120,44 @@ export function AuthorizeDevicePage() {
                 </Group>
               </Stack>
             ) : (
-              <Stack gap="sm">
-                <TextInput
-                  label={t('authorize.codeLabel')}
-                  placeholder="ABCD-EFGH"
-                  value={userCode}
-                  onChange={(e) => setUserCode(e.currentTarget.value.toUpperCase())}
-                  styles={{
-                    input: {
-                      fontFamily: 'monospace',
-                      fontSize: 18,
-                      letterSpacing: '0.12em',
-                      textAlign: 'center',
-                    },
-                  }}
-                />
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void handleDecision(true);
+                }}
+              >
+                <Stack gap="sm">
+                  <TextInput
+                    label={t('authorize.codeLabel')}
+                    placeholder="ABCD-EFGH"
+                    value={userCode}
+                    onChange={(e) => setUserCode(e.currentTarget.value.toUpperCase())}
+                    styles={{
+                      input: {
+                        fontFamily: 'monospace',
+                        fontSize: 18,
+                        letterSpacing: '0.12em',
+                        textAlign: 'center',
+                      },
+                    }}
+                  />
 
-                <Group grow mt="xs">
-                  <Button
-                    variant="default"
-                    color="gray"
-                    disabled={submitting}
-                    onClick={() => void handleDecision(false)}
-                  >
-                    {t('authorize.denyButton')}
-                  </Button>
-                  <Button loading={submitting} onClick={() => void handleDecision(true)}>
-                    {t('authorize.approveButton')}
-                  </Button>
-                </Group>
-              </Stack>
+                  <Group grow mt="xs">
+                    <Button
+                      type="button"
+                      variant="default"
+                      color="gray"
+                      disabled={submitting}
+                      onClick={() => void handleDecision(false)}
+                    >
+                      {t('authorize.denyButton')}
+                    </Button>
+                    <Button type="submit" loading={submitting}>
+                      {t('authorize.approveButton')}
+                    </Button>
+                  </Group>
+                </Stack>
+              </form>
             )}
           </Stack>
         </Paper>

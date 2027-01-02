@@ -51,6 +51,7 @@ export function ConnectionsPage() {
   const [connStatus, setConnStatus] = useState<string>('all');
   const [loading, setLoading] = useState(true);
   const [connections, setConnections] = useState<ConnectionRecordView[]>([]);
+  const [total, setTotal] = useState<number>(0);
   const [summary, setSummary] = useState<ConnectionSummaryView | null>(null);
   const [nodes, setNodes] = useState<NodeView[]>([]);
 
@@ -66,6 +67,7 @@ export function ConnectionsPage() {
         api.listNodes(),
       ]);
       setConnections(connRes.connections);
+      setTotal(connRes.total);
       setSummary(sumRes);
       setNodes(nodesRes);
     } catch (err) {
@@ -97,61 +99,23 @@ export function ConnectionsPage() {
     return t('connections.statusClosed');
   };
 
+  const pathLabel = (kind: string) => {
+    switch (kind) {
+      case 'lan':
+        return t('connections.pathLan');
+      case 'p2p':
+        return t('connections.pathP2p');
+      case 'derp':
+        return t('connections.pathDerp');
+      case 'turn':
+        return t('connections.pathTurn');
+      default:
+        return t('connections.pathRelay');
+    }
+  };
+
   return (
     <Stack gap="md">
-      {summary && (
-        <SimpleGrid cols={{ base: 2, sm: 4 }} spacing="sm">
-          <Paper withBorder p="sm" radius="sm">
-            <Text size="xs" c="#64748b">
-              {t('connections.summaryTotal')}
-            </Text>
-            <Text size="lg" fw={700} c="#0f172a">
-              {summary.totalCount}
-            </Text>
-            <Text size="11px" c="#64748b">
-              {t('connections.summaryStatusBreakdown', {
-                active: summary.activeCount,
-                closed: summary.closedCount,
-                rejected: summary.rejectedCount,
-              })}
-            </Text>
-          </Paper>
-          <Paper withBorder p="sm" radius="sm">
-            <Text size="xs" c="#64748b">
-              {t('connections.summaryDirectRate')}
-            </Text>
-            <Text size="lg" fw={700} c="#0d9488">
-              {`${(summary.directRate * 100).toFixed(1)}%`}
-            </Text>
-            <Text size="11px" c="#64748b">
-              {t('connections.summaryDirectCount', { count: summary.directCount })}
-            </Text>
-          </Paper>
-          <Paper withBorder p="sm" radius="sm">
-            <Text size="xs" c="#64748b">
-              {t('connections.summaryRelayRate')}
-            </Text>
-            <Text size="lg" fw={700} c="#7c3aed">
-              {`${(summary.relayRate * 100).toFixed(1)}%`}
-            </Text>
-            <Text size="11px" c="#64748b">
-              {t('connections.summaryRelayCount', { count: summary.relayCount })}
-            </Text>
-          </Paper>
-          <Paper withBorder p="sm" radius="sm">
-            <Text size="xs" c="#64748b">
-              {t('connections.summaryAvgRtt')}
-            </Text>
-            <Text size="lg" fw={700} c="#0f172a">
-              {summary.avgRttMs > 0 ? `${summary.avgRttMs.toFixed(1)} ms` : '-'}
-            </Text>
-            <Text size="11px" c="#64748b">
-              {t('connections.summaryAvgRttHint')}
-            </Text>
-          </Paper>
-        </SimpleGrid>
-      )}
-
       <Group justify="space-between" align="center">
         <Title order={3} c="#0f172a">
           {t('connections.title')}
@@ -228,10 +192,13 @@ export function ConnectionsPage() {
             { label: t('connections.filterAll'), value: 'all' },
             { label: t('connections.filterActive'), value: 'active' },
             { label: t('connections.filterClosed'), value: 'closed' },
+            { label: t('connections.filterRejected'), value: 'rejected' },
           ]}
         />
         <Text size="xs" c="#64748b">
-          {t('connections.recordCount', { count: connections.length })}
+          {total > connections.length
+            ? t('connections.recordCountPaginated', { shown: connections.length, total })
+            : t('connections.recordCount', { count: total || connections.length })}
         </Text>
       </Group>
 
@@ -286,7 +253,7 @@ export function ConnectionsPage() {
                   </Table.Td>
                   <Table.Td>
                     <Badge size="xs" variant="light" color={pathBadgeColor(conn.pathKind)}>
-                      {conn.pathKind}
+                      {pathLabel(conn.pathKind)}
                     </Badge>
                   </Table.Td>
                   <Table.Td>

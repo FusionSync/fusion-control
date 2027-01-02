@@ -219,10 +219,45 @@ describe('@fusionsync/gatekeeper strict URL normalization', () => {
       '/api/%ZZinvalid',
       '/api/foo%00bar',
       '/api/foo\\bar',
+      // C-P0-3: all 5 double-encoding bypass PoCs must fail closed with status 400
+      '/%252f/evil.com',
+      '/%255c..%255c',
+      '/%2500',
+      '/%2523',
+      '/%252e%252e/admin',
     ];
     for (const candidate of rejected) {
       const res = parseSafeRequestUrl(candidate);
       assert.equal(res.ok, false, `Expected URL "${candidate}" to be rejected`);
+      if (!res.ok) {
+        assert.equal(res.status, 400);
+      }
+    }
+
+    // PepPipeline returns HTTP 400 on double-encoded paths
+    const pep = new PepPipeline({ httpRules: [() => ({ allowed: true })] });
+    for (const poc of ['/%252f/evil.com', '/%255c..%255c', '/%2500', '/%2523', '/%252e%252e/admin']) {
+      const verdict = pep.evaluateHttp({ caller: { id: 'u1' }, method: 'GET', rawPath: poc });
+      assert.equal(verdict.allowed, false);
+      if (!verdict.allowed) {
+        assert.equal(verdict.status, 400);
+        assert.equal(verdict.code, 'gatekeeper/invalid-path');
+      }
+    }
+
+    // C-P0-3: buildNormalizedUpstreamUrl preserves https:// in query parameters untouched!
+    const qPreserved = buildNormalizedUpstreamUrl(
+      'http://127.0.0.1:9000/base/',
+      '/api//callback?redirect=https://app.example.com/done&next=http://a.test//b',
+    );
+    assert.equal(qPreserved.ok, true);
+    if (qPreserved.ok) {
+      assert.equal(
+        qPreserved.url.toString(),
+        'http://127.0.0.1:9000/base/api/callback?redirect=https://app.example.com/done&next=http://a.test//b',
+      );
+      assert.equal(qPreserved.url.searchParams.get('redirect'), 'https://app.example.com/done');
+      assert.equal(qPreserved.url.searchParams.get('next'), 'http://a.test//b');
     }
   });
 });

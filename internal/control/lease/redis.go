@@ -170,6 +170,7 @@ func (m *RedisManager) epochKey(key string) string     { return m.prefix + ":epo
 func (m *RedisManager) lockKey(name string) string     { return m.prefix + ":lock:" + name }
 func (m *RedisManager) presenceKey(id string) string   { return m.prefix + ":presence:" + id }
 func (m *RedisManager) pairCodeKey(code string) string { return m.prefix + ":pair:" + code }
+func (m *RedisManager) challengeKey(key string) string { return m.prefix + ":challenge:" + key }
 
 // Acquire acquires a single-writer lease or renews it if already held by holder.
 func (m *RedisManager) Acquire(ctx context.Context, key, holder string, ttl time.Duration) (Lease, error) {
@@ -338,6 +339,26 @@ func (m *RedisManager) SetPairingCode(ctx context.Context, code string, value []
 // TakePairingCode atomically reads and deletes a one-time pairing payload.
 func (m *RedisManager) TakePairingCode(ctx context.Context, code string) ([]byte, bool, error) {
 	raw, err := m.client.GetDel(ctx, m.pairCodeKey(code)).Bytes()
+	if errors.Is(err, redis.Nil) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	return raw, true, nil
+}
+
+// SetChallenge stores a single-use DeviceNet registration challenge nonce with TTL.
+func (m *RedisManager) SetChallenge(ctx context.Context, key string, value []byte, ttl time.Duration) error {
+	if ttl <= 0 {
+		ttl = 2 * time.Minute
+	}
+	return m.client.Set(ctx, m.challengeKey(key), value, ttl).Err()
+}
+
+// TakeChallenge atomically reads and deletes a single-use registration challenge payload.
+func (m *RedisManager) TakeChallenge(ctx context.Context, key string) ([]byte, bool, error) {
+	raw, err := m.client.GetDel(ctx, m.challengeKey(key)).Bytes()
 	if errors.Is(err, redis.Nil) {
 		return nil, false, nil
 	}
